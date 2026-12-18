@@ -1,0 +1,73 @@
+<svg viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="it-bg" cx="50%" cy="38%" r="72%">
+      <stop offset="0%" stop-color="#312E81" />
+      <stop offset="55%" stop-color="#1E1B4B" />
+      <stop offset="100%" stop-color="#090D1F" />
+    </radialGradient>
+    <radialGradient id="it-aura" cx="50%" cy="44%" r="42%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.45" />
+      <stop offset="55%" stop-color="#10B981" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="it-star-glow" cx="50%" cy="34%" r="28%">
+      <stop offset="0%" stop-color="#FEF08A" stop-opacity="0.6" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="it-gold" x1="186" y1="88" x2="326" y2="248" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF9C3" />
+      <stop offset="45%" stop-color="#FBBF24" />
+      <stop offset="100%" stop-color="#D97706" />
+    </linearGradient>
+    <linearGradient id="it-emerald" x1="100" y1="226" x2="412" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6EE7B7" />
+      <stop offset="50%" stop-color="#10B981" />
+      <stop offset="100%" stop-color="#047857" />
+    </linearGradient>
+    <linearGradient id="it-page-l" x1="120" y1="220" x2="256" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#A7F3D0" />
+    </linearGradient>
+    <linearGradient id="it-page-r" x1="392" y1="220" x2="256" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#D1FAE5" />
+    </linearGradient>
+    <linearGradient id="it-sheen" x1="64" y1="24" x2="420" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24" />
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="116" fill="url(#it-bg)" />
+  <rect width="512" height="512" rx="116" fill="url(#it-aura)" />
+  <rect width="512" height="512" rx="116" fill="url(#it-star-glow)" />
+
+  <!-- Luminous Halo Ring -->
+  <circle cx="256" cy="256" r="144" stroke="#34D399" stroke-opacity="0.55" stroke-width="6" />
+  <circle cx="256" cy="256" r="144" stroke="#A7F3D0" stroke-opacity="0.35" stroke-width="2" />
+
+  <!-- Radiant 8-Point Golden Star -->
+  <path d="M256 88L277 146L334 128L304 176L354 196L304 216L334 264L277 246L256 304L235 246L178 264L208 216L158 196L208 176L178 128L235 146L256 88Z" fill="url(#it-gold)" />
+  <circle cx="256" cy="196" r="14" fill="#FEF9C3" fill-opacity="0.85" />
+
+  <!-- Sparkling Dust -->
+  <circle cx="204" cy="108" r="4" fill="#FEF08A" />
+  <circle cx="316" cy="112" r="3.5" fill="#FEF08A" />
+  <circle cx="342" cy="156" r="2.5" fill="#A7F3D0" />
+  <circle cx="172" cy="164" r="2.5" fill="#A7F3D0" />
+
+  <!-- Emerald Crystal Book Cover -->
+  <path d="M98 250C98 237 109 228 122 231C178 242 224 266 256 300C288 266 334 242 390 231C403 228 414 237 414 250V350C414 360 407 368 397 369C345 374 294 392 256 418C218 392 167 374 115 369C105 368 98 360 98 350V250Z" fill="url(#it-emerald)" />
+
+  <!-- Luminous Glass Book Pages -->
+  <path d="M126 232C126 221 136 213 147 216C192 227 228 248 252 276V386C222 362 180 347 137 343C131 342 126 337 126 331V232Z" fill="url(#it-page-l)" />
+  <path d="M386 232C386 221 376 213 365 216C320 227 284 248 260 276V386C290 362 332 347 375 343C381 342 386 337 386 331V232Z" fill="url(#it-page-r)" />
+
+  <!-- Spine Glow -->
+  <rect x="251" y="276" width="10" height="122" rx="5" fill="#6EE7B7" />
+
+  <!-- Glossy Glass Rim & Sheen -->
+  <path d="M116 0H396C460 0 512 52 512 116V170C390 220 140 245 0 210V116C0 52 52 0 116 0Z" fill="url(#it-sheen)" />
+  <rect x="4" y="4" width="504" height="504" rx="112" stroke="#A7F3D0" stroke-opacity="0.35" stroke-width="5" />
+</svg>

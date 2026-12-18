@@ -1,0 +1,784 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated JAMB UTME student profile, selected 4-subject track, daily streak, and study settings.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Student display name shown in profile and leaderboard.",
+          "maxLength": 120
+        },
+        "targetUniversity": {
+          "type": "string",
+          "description": "Student target university or institution.",
+          "maxLength": 120
+        },
+        "targetScore": {
+          "type": "integer",
+          "description": "Student target UTME score out of 400."
+        },
+        "bio": {
+          "type": "string",
+          "description": "Short student study motto or academic bio.",
+          "maxLength": 300
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Student email address (owner-only PII).",
+          "maxLength": 254
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL.",
+          "maxLength": 512
+        },
+        "trackId": {
+          "type": "string",
+          "enum": ["medicine", "engineering", "computer_science", "custom"],
+          "description": "Selected JAMB course track identifier."
+        },
+        "trackLabel": {
+          "type": "string",
+          "description": "Human-readable name of the selected JAMB track.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subjects": {
+          "type": "array",
+          "description": "Ordered list of exactly 4 JAMB SubjectIds starting with english."
+        },
+        "targetExamDate": {
+          "type": "string",
+          "description": "Target JAMB UTME exam date in YYYY-MM-DD format.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "dailyHours": {
+          "type": "number",
+          "description": "Target daily study hours."
+        },
+        "streakDays": {
+          "type": "integer",
+          "description": "Current consecutive study streak in days."
+        },
+        "lastActiveDate": {
+          "type": "string",
+          "description": "Most recent active study date in YYYY-MM-DD format.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "questionsAnsweredToday": {
+          "type": "integer",
+          "description": "Number of practice questions answered today."
+        },
+        "onboarded": {
+          "type": "boolean",
+          "description": "Whether the student has completed initial track selection."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "trackId",
+        "trackLabel",
+        "subjects",
+        "targetExamDate",
+        "dailyHours",
+        "streakDays",
+        "lastActiveDate",
+        "questionsAnsweredToday",
+        "onboarded",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TopicProgress": {
+      "title": "TopicProgress",
+      "description": "Per-topic learning status and Concept Check mastery record for a student.",
+      "type": "object",
+      "properties": {
+        "topicId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "status": {
+          "type": "string",
+          "enum": ["not_started", "in_progress", "mastered"]
+        },
+        "conceptCheckBest": {
+          "type": "integer"
+        },
+        "conceptCheckTotal": {
+          "type": "integer"
+        },
+        "lastVisitedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "topicId",
+        "ownerId",
+        "status",
+        "conceptCheckBest",
+        "conceptCheckTotal",
+        "lastVisitedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ErrorBankItem": {
+      "title": "ErrorBankItem",
+      "description": "Missed question saved to the student Error Bank with spaced-mastery streak.",
+      "type": "object",
+      "properties": {
+        "questionId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["english", "mathematics", "physics", "chemistry", "biology", "agric", "computer", "geography"]
+        },
+        "topicId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "topicTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"]
+        },
+        "isConceptCheck": {
+          "type": "boolean"
+        },
+        "questionLatex": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2500
+        },
+        "options": {
+          "type": "object"
+        },
+        "correctOption": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D"]
+        },
+        "solutionSteps": {
+          "type": "array"
+        },
+        "commonTrap": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "wrongOption": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D"]
+        },
+        "correctStreak": {
+          "type": "integer"
+        },
+        "missedCount": {
+          "type": "integer"
+        },
+        "lastMissedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "questionId",
+        "ownerId",
+        "subjectId",
+        "topicId",
+        "topicTitle",
+        "difficulty",
+        "isConceptCheck",
+        "questionLatex",
+        "options",
+        "correctOption",
+        "solutionSteps",
+        "commonTrap",
+        "wrongOption",
+        "correctStreak",
+        "missedCount",
+        "lastMissedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CBTResult": {
+      "title": "CBTResult",
+      "description": "Immutable completed CBT practice or UTME simulation result record.",
+      "type": "object",
+      "properties": {
+        "resultId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["study", "topic_sprint", "subject_drill", "full_utme", "error_bank", "bookmarks"]
+        },
+        "createdAtIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "correctCount": {
+          "type": "integer"
+        },
+        "scaledUtmeScore": {
+          "type": "integer"
+        },
+        "subjectBreakdown": {
+          "type": "array"
+        },
+        "missedQuestions": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "resultId",
+        "ownerId",
+        "mode",
+        "createdAtIso",
+        "durationSeconds",
+        "totalQuestions",
+        "correctCount",
+        "subjectBreakdown",
+        "missedQuestions",
+        "createdAt"
+      ]
+    },
+    "StudyPlan": {
+      "title": "StudyPlan",
+      "description": "4-week personalized JAMB study timetable and daily task completion checklist.",
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "dailyHours": {
+          "type": "number"
+        },
+        "weeks": {
+          "type": "array"
+        },
+        "checkedTasks": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "planId",
+        "ownerId",
+        "summary",
+        "dailyHours",
+        "weeks",
+        "checkedTasks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FlaggedIssue": {
+      "title": "FlaggedIssue",
+      "description": "Immutable student report for an issue with a syllabus or CBT question.",
+      "type": "object",
+      "properties": {
+        "issueId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "reporterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "questionId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["english", "mathematics", "physics", "chemistry", "biology", "agric", "computer", "geography"]
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "issueId",
+        "reporterId",
+        "questionId",
+        "subjectId",
+        "note",
+        "status",
+        "createdAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII student standing for the peer leaderboard.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "trackLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "targetUniversity": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "streakDays": {
+          "type": "integer"
+        },
+        "bestUtmeScore": {
+          "type": "integer"
+        },
+        "questionsAnswered": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "trackLabel",
+        "streakDays",
+        "bestUtmeScore",
+        "questionsAnswered",
+        "updatedAt"
+      ]
+    },
+    "CustomTopic": {
+      "title": "CustomTopic",
+      "description": "Student-created custom AI tutorial topic saved across devices.",
+      "type": "object",
+      "properties": {
+        "topicId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["english", "mathematics", "physics", "chemistry", "biology", "agric", "computer", "geography"]
+        },
+        "topicNumber": {
+          "type": "integer"
+        },
+        "module": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "subtopics": {
+          "type": "array"
+        },
+        "objectives": {
+          "type": "array"
+        },
+        "summaryNotes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAtIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "topicId",
+        "ownerId",
+        "subjectId",
+        "topicNumber",
+        "module",
+        "title",
+        "subtopics",
+        "objectives",
+        "createdAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GeneratedQuestion": {
+      "title": "GeneratedQuestion",
+      "description": "AI-generated JAMB CBT question saved to the student's cloud question bank.",
+      "type": "object",
+      "properties": {
+        "questionId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["english", "mathematics", "physics", "chemistry", "biology", "agric", "computer", "geography"]
+        },
+        "topicId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "topicTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"]
+        },
+        "isConceptCheck": {
+          "type": "boolean"
+        },
+        "questionLatex": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000
+        },
+        "options": {
+          "type": "object"
+        },
+        "correctOption": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D"]
+        },
+        "solutionSteps": {
+          "type": "array"
+        },
+        "commonTrap": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "questionId",
+        "ownerId",
+        "subjectId",
+        "topicId",
+        "topicTitle",
+        "difficulty",
+        "isConceptCheck",
+        "questionLatex",
+        "options",
+        "correctOption",
+        "solutionSteps",
+        "commonTrap",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BookmarkedQuestion": {
+      "title": "BookmarkedQuestion",
+      "description": "Student-bookmarked question saved for targeted revision and drills.",
+      "type": "object",
+      "properties": {
+        "questionId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["english", "mathematics", "physics", "chemistry", "biology", "agric", "computer", "geography"]
+        },
+        "topicId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "topicTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"]
+        },
+        "isConceptCheck": {
+          "type": "boolean"
+        },
+        "questionLatex": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000
+        },
+        "options": {
+          "type": "object"
+        },
+        "correctOption": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D"]
+        },
+        "solutionSteps": {
+          "type": "array"
+        },
+        "commonTrap": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "bookmarkedAtIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "questionId",
+        "ownerId",
+        "subjectId",
+        "topicId",
+        "topicTitle",
+        "difficulty",
+        "isConceptCheck",
+        "questionLatex",
+        "options",
+        "correctOption",
+        "solutionSteps",
+        "commonTrap",
+        "bookmarkedAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-only student profile containing track selection, streak, and Google account PII."
+    },
+    "/users/{userId}/topicProgress/{topicId}": {
+      "schema": {
+        "$ref": "#/entities/TopicProgress"
+      },
+      "description": "Per-topic mastery and best Concept Check scores for the owning student."
+    },
+    "/users/{userId}/errorBank/{questionId}": {
+      "schema": {
+        "$ref": "#/entities/ErrorBankItem"
+      },
+      "description": "Saved missed questions and spaced-mastery streaks for the owning student."
+    },
+    "/users/{userId}/customTopics/{topicId}": {
+      "schema": {
+        "$ref": "#/entities/CustomTopic"
+      },
+      "description": "Student-created custom AI tutorials synced across devices."
+    },
+    "/users/{userId}/generatedQuestions/{questionId}": {
+      "schema": {
+        "$ref": "#/entities/GeneratedQuestion"
+      },
+      "description": "AI-generated CBT questions saved in the student's cloud bank."
+    },
+    "/users/{userId}/bookmarks/{questionId}": {
+      "schema": {
+        "$ref": "#/entities/BookmarkedQuestion"
+      },
+      "description": "Questions bookmarked by the owning student for focused revision."
+    },
+    "/users/{userId}/cbtResults/{resultId}": {
+      "schema": {
+        "$ref": "#/entities/CBTResult"
+      },
+      "description": "Immutable historical CBT exam scores and subject breakdowns for the owning student."
+    },
+    "/users/{userId}/studyPlan/{planId}": {
+      "schema": {
+        "$ref": "#/entities/StudyPlan"
+      },
+      "description": "Active 4-week study timetable and checked task progress for the owning student."
+    },
+    "/flaggedIssues/{issueId}": {
+      "schema": {
+        "$ref": "#/entities/FlaggedIssue"
+      },
+      "description": "Question quality reports submitted by verified students."
+    },
+    "/leaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public student peer leaderboard standings without email or private PII."
+    }
+  }
+}

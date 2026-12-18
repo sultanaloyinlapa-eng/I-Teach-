@@ -1,0 +1,782 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Global Hardened Primitives ===
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSignedInVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isOwnerVerified(userId) {
+      return isSignedInVerified() && request.auth.uid == userId;
+    }
+
+    function isValidSubjectId(sub) {
+      return sub in ['english', 'mathematics', 'physics', 'chemistry', 'biology', 'agric', 'computer', 'geography'];
+    }
+
+    function isValidDateString(d) {
+      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidIsoTimestamp(s) {
+      return s is string && s.size() >= 10 && s.size() <= 40;
+    }
+
+    function isValidOptionKey(k) {
+      return k in ['A', 'B', 'C', 'D'];
+    }
+
+    function hasValidOptionsMap(opts) {
+      return opts is map
+        && opts.keys().hasAll(['A', 'B', 'C', 'D'])
+        && opts.keys().hasOnly(['A', 'B', 'C', 'D'])
+        && opts.A is string && opts.A.size() <= 1000
+        && opts.B is string && opts.B.size() <= 1000
+        && opts.C is string && opts.C.size() <= 1000
+        && opts.D is string && opts.D.size() <= 1000;
+    }
+
+    // === Validation Blueprints ===
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'trackId',
+          'trackLabel',
+          'subjects',
+          'targetExamDate',
+          'dailyHours',
+          'streakDays',
+          'lastActiveDate',
+          'questionsAnsweredToday',
+          'onboarded',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'trackId',
+          'trackLabel',
+          'subjects',
+          'targetExamDate',
+          'targetUniversity',
+          'targetScore',
+          'bio',
+          'dailyHours',
+          'streakDays',
+          'lastActiveDate',
+          'questionsAnsweredToday',
+          'onboarded',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == request.auth.uid && data.uid == userId
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && data.trackId in ['medicine', 'engineering', 'computer_science', 'custom']
+        && data.trackLabel is string && data.trackLabel.size() >= 1 && data.trackLabel.size() <= 120
+        && data.subjects is list
+        && data.subjects.size() == 4
+        && data.subjects.hasAll(['english'])
+        && data.subjects.hasOnly(['english', 'mathematics', 'physics', 'chemistry', 'biology', 'agric', 'computer', 'geography'])
+        && isValidDateString(data.targetExamDate)
+        && (!('targetUniversity' in data) || (data.targetUniversity is string && data.targetUniversity.size() <= 120))
+        && (!('targetScore' in data) || (data.targetScore is int && data.targetScore >= 100 && data.targetScore <= 400))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 300))
+        && data.dailyHours is number && data.dailyHours >= 0.5 && data.dailyHours <= 12
+        && data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 3650
+        && isValidDateString(data.lastActiveDate)
+        && data.questionsAnsweredToday is int && data.questionsAnsweredToday >= 0 && data.questionsAnsweredToday <= 1000
+        && data.onboarded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTopicProgress(data, userId, topicId) {
+      return data.keys().hasAll([
+          'topicId',
+          'ownerId',
+          'status',
+          'conceptCheckBest',
+          'conceptCheckTotal',
+          'lastVisitedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'topicId',
+          'ownerId',
+          'status',
+          'conceptCheckBest',
+          'conceptCheckTotal',
+          'lastVisitedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.topicId) && data.topicId == topicId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.status in ['not_started', 'in_progress', 'mastered']
+        && data.conceptCheckBest is int && data.conceptCheckBest >= 0 && data.conceptCheckBest <= 20
+        && data.conceptCheckTotal is int && data.conceptCheckTotal >= 1 && data.conceptCheckTotal <= 20
+        && isValidIsoTimestamp(data.lastVisitedAt)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidErrorBankItem(data, userId, questionId) {
+      return data.keys().hasAll([
+          'questionId',
+          'ownerId',
+          'subjectId',
+          'topicId',
+          'topicTitle',
+          'difficulty',
+          'isConceptCheck',
+          'questionLatex',
+          'options',
+          'correctOption',
+          'solutionSteps',
+          'commonTrap',
+          'wrongOption',
+          'correctStreak',
+          'missedCount',
+          'lastMissedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'questionId',
+          'ownerId',
+          'subjectId',
+          'topicId',
+          'topicTitle',
+          'difficulty',
+          'isConceptCheck',
+          'questionLatex',
+          'options',
+          'correctOption',
+          'solutionSteps',
+          'commonTrap',
+          'wrongOption',
+          'correctStreak',
+          'missedCount',
+          'lastMissedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.questionId) && data.questionId == questionId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && isValidSubjectId(data.subjectId)
+        && isValidId(data.topicId)
+        && data.topicTitle is string && data.topicTitle.size() <= 200
+        && data.difficulty in ['easy', 'medium', 'hard']
+        && data.isConceptCheck is bool
+        && data.questionLatex is string && data.questionLatex.size() >= 1 && data.questionLatex.size() <= 6000
+        && hasValidOptionsMap(data.options)
+        && isValidOptionKey(data.correctOption)
+        && data.solutionSteps is list
+        && data.solutionSteps.size() <= 15
+        && (data.solutionSteps.size() == 0 || (data.solutionSteps[0] is string && data.solutionSteps[0].size() <= 1000))
+        && data.commonTrap is string && data.commonTrap.size() <= 1000
+        && isValidOptionKey(data.wrongOption)
+        && data.correctStreak is int && data.correctStreak >= 0 && data.correctStreak <= 10
+        && data.missedCount is int && data.missedCount >= 1 && data.missedCount <= 1000
+        && isValidIsoTimestamp(data.lastMissedAt)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCBTResult(data, userId, resultId) {
+      return data.keys().hasAll([
+          'resultId',
+          'ownerId',
+          'mode',
+          'createdAtIso',
+          'durationSeconds',
+          'totalQuestions',
+          'correctCount',
+          'subjectBreakdown',
+          'missedQuestions',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'resultId',
+          'ownerId',
+          'mode',
+          'createdAtIso',
+          'durationSeconds',
+          'totalQuestions',
+          'correctCount',
+          'scaledUtmeScore',
+          'subjectBreakdown',
+          'missedQuestions',
+          'createdAt'
+        ])
+        && isValidId(data.resultId) && data.resultId == resultId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.mode in ['study', 'topic_sprint', 'subject_drill', 'full_utme', 'error_bank', 'bookmarks']
+        && isValidIsoTimestamp(data.createdAtIso)
+        && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 20000
+        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 200
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= data.totalQuestions
+        && (!('scaledUtmeScore' in data) || (data.scaledUtmeScore is int && data.scaledUtmeScore >= 0 && data.scaledUtmeScore <= 400))
+        && data.subjectBreakdown is list
+        && data.subjectBreakdown.size() >= 1
+        && data.subjectBreakdown.size() <= 8
+        && data.subjectBreakdown[0] is map
+        && data.missedQuestions is list
+        && data.missedQuestions.size() <= 40
+        && (data.missedQuestions.size() == 0 || data.missedQuestions[0] is map)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStudyPlan(data, userId, planId) {
+      return data.keys().hasAll([
+          'planId',
+          'ownerId',
+          'summary',
+          'dailyHours',
+          'weeks',
+          'checkedTasks',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'planId',
+          'ownerId',
+          'summary',
+          'dailyHours',
+          'weeks',
+          'checkedTasks',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.planId) && data.planId == planId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 1500
+        && data.dailyHours is number && data.dailyHours >= 0.5 && data.dailyHours <= 12
+        && data.weeks is list
+        && data.weeks.size() >= 1
+        && data.weeks.size() <= 8
+        && data.weeks[0] is map
+        && data.checkedTasks is map
+        && data.checkedTasks.keys().size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFlaggedIssue(data, issueId) {
+      return data.keys().hasAll([
+          'issueId',
+          'reporterId',
+          'questionId',
+          'subjectId',
+          'note',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'issueId',
+          'reporterId',
+          'questionId',
+          'subjectId',
+          'note',
+          'status',
+          'createdAt'
+        ])
+        && isValidId(data.issueId) && data.issueId == issueId
+        && data.reporterId is string && data.reporterId == request.auth.uid
+        && isValidId(data.questionId)
+        && isValidSubjectId(data.subjectId)
+        && data.note is string && data.note.size() >= 1 && data.note.size() <= 500
+      && data.status == 'open'
+      && data.createdAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'trackLabel',
+          'streakDays',
+          'bestUtmeScore',
+          'questionsAnswered',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'photoURL',
+          'trackLabel',
+          'targetUniversity',
+          'streakDays',
+          'bestUtmeScore',
+          'questionsAnswered',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == request.auth.uid && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && data.trackLabel is string && data.trackLabel.size() >= 1 && data.trackLabel.size() <= 120
+        && (!('targetUniversity' in data) || (data.targetUniversity is string && data.targetUniversity.size() <= 120))
+        && data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 3650
+        && data.bestUtmeScore is int && data.bestUtmeScore >= 0 && data.bestUtmeScore <= 400
+        && data.questionsAnswered is int && data.questionsAnswered >= 0 && data.questionsAnswered <= 50000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomTopic(data, userId, topicId) {
+      return data.keys().hasAll([
+          'topicId',
+          'ownerId',
+          'subjectId',
+          'topicNumber',
+          'module',
+          'title',
+          'subtopics',
+          'objectives',
+          'createdAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'topicId',
+          'ownerId',
+          'subjectId',
+          'topicNumber',
+          'module',
+          'title',
+          'subtopics',
+          'objectives',
+          'summaryNotes',
+          'createdAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.topicId) && data.topicId == topicId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && isValidSubjectId(data.subjectId)
+        && data.topicNumber is int && data.topicNumber >= 1 && data.topicNumber <= 500
+        && data.module is string && data.module.size() >= 1 && data.module.size() <= 120
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.subtopics is list && data.subtopics.size() <= 10
+        && (data.subtopics.size() == 0 || (data.subtopics[0] is string && data.subtopics[0].size() <= 200))
+        && data.objectives is list && data.objectives.size() <= 10
+        && (data.objectives.size() == 0 || (data.objectives[0] is string && data.objectives[0].size() <= 300))
+        && (!('summaryNotes' in data) || (data.summaryNotes is string && data.summaryNotes.size() <= 1000))
+        && isValidIsoTimestamp(data.createdAtIso)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGeneratedQuestion(data, userId, questionId) {
+      return data.keys().hasAll([
+          'questionId',
+          'ownerId',
+          'subjectId',
+          'topicId',
+          'topicTitle',
+          'difficulty',
+          'isConceptCheck',
+          'questionLatex',
+          'options',
+          'correctOption',
+          'solutionSteps',
+          'commonTrap',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'questionId',
+          'ownerId',
+          'subjectId',
+          'topicId',
+          'topicTitle',
+          'difficulty',
+          'isConceptCheck',
+          'questionLatex',
+          'options',
+          'correctOption',
+          'solutionSteps',
+          'commonTrap',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.questionId) && data.questionId == questionId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && isValidSubjectId(data.subjectId)
+        && isValidId(data.topicId)
+        && data.topicTitle is string && data.topicTitle.size() <= 200
+        && data.difficulty in ['easy', 'medium', 'hard']
+        && data.isConceptCheck is bool
+        && data.questionLatex is string && data.questionLatex.size() >= 1 && data.questionLatex.size() <= 6000
+        && hasValidOptionsMap(data.options)
+        && isValidOptionKey(data.correctOption)
+        && data.solutionSteps is list && data.solutionSteps.size() <= 15
+        && (data.solutionSteps.size() == 0 || (data.solutionSteps[0] is string && data.solutionSteps[0].size() <= 1000))
+        && data.commonTrap is string && data.commonTrap.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookmarkedQuestion(data, userId, questionId) {
+      return data.keys().hasAll([
+          'questionId',
+          'ownerId',
+          'subjectId',
+          'topicId',
+          'topicTitle',
+          'difficulty',
+          'isConceptCheck',
+          'questionLatex',
+          'options',
+          'correctOption',
+          'solutionSteps',
+          'commonTrap',
+          'bookmarkedAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'questionId',
+          'ownerId',
+          'subjectId',
+          'topicId',
+          'topicTitle',
+          'difficulty',
+          'isConceptCheck',
+          'questionLatex',
+          'options',
+          'correctOption',
+          'solutionSteps',
+          'commonTrap',
+          'bookmarkedAtIso',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.questionId) && data.questionId == questionId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && isValidSubjectId(data.subjectId)
+        && isValidId(data.topicId)
+        && data.topicTitle is string && data.topicTitle.size() <= 200
+        && data.difficulty in ['easy', 'medium', 'hard']
+        && data.isConceptCheck is bool
+        && data.questionLatex is string && data.questionLatex.size() >= 1 && data.questionLatex.size() <= 6000
+        && hasValidOptionsMap(data.options)
+        && isValidOptionKey(data.correctOption)
+        && data.solutionSteps is list && data.solutionSteps.size() <= 15
+        && (data.solutionSteps.size() == 0 || (data.solutionSteps[0] is string && data.solutionSteps[0].size() <= 1000))
+        && data.commonTrap is string && data.commonTrap.size() <= 1000
+        && isValidIsoTimestamp(data.bookmarkedAtIso)
+        && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // === Collection Rules ===
+
+    match /users/{userId} {
+      // PII strictly owner-only; listing /users is forbidden
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isOwnerVerified(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwnerVerified(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update track, subjects, schedule settings, or student profile metadata
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'trackId', 'trackLabel', 'subjects', 'targetExamDate', 'targetUniversity', 'targetScore', 'bio',
+            'dailyHours', 'onboarded', 'displayName', 'email', 'photoURL', 'updatedAt'
+          ]) ||
+          // Action: Record daily study streak and solved-today counter
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'streakDays', 'lastActiveDate', 'questionsAnsweredToday', 'updatedAt'
+          ]) ||
+          // Action: Reconcile merged local + cloud profile on sign-in
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'trackId', 'trackLabel', 'subjects', 'targetExamDate', 'targetUniversity', 'targetScore', 'bio',
+            'dailyHours', 'streakDays', 'lastActiveDate', 'questionsAnsweredToday',
+            'onboarded', 'displayName', 'email', 'photoURL', 'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+
+      match /topicProgress/{topicId} {
+        allow get: if isValidId(userId) && isValidId(topicId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(topicId)
+          && isValidTopicProgress(incoming(), userId, topicId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(topicId)
+          && isValidTopicProgress(incoming(), userId, topicId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().topicId == existing().topicId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'conceptCheckBest', 'conceptCheckTotal', 'lastVisitedAt', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if false;
+      }
+
+      match /errorBank/{questionId} {
+        allow get: if isValidId(userId) && isValidId(questionId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(questionId)
+          && isValidErrorBankItem(incoming(), userId, questionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(questionId)
+          && isValidErrorBankItem(incoming(), userId, questionId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().questionId == existing().questionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Increment mastery streak or record another miss
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'wrongOption', 'correctStreak', 'missedCount', 'lastMissedAt', 'updatedAt'
+            ]) ||
+            // Action: Refresh question metadata and streak
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'topicTitle', 'solutionSteps', 'commonTrap', 'wrongOption',
+              'correctStreak', 'missedCount', 'lastMissedAt', 'updatedAt'
+            ])
+          )
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(questionId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /cbtResults/{resultId} {
+        allow get: if isValidId(userId) && isValidId(resultId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(resultId)
+          && isValidCBTResult(incoming(), userId, resultId)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        // Terminal historical exam records are immutable
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /studyPlan/{planId} {
+        allow get: if isValidId(userId) && isValidId(planId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(planId)
+          && isValidStudyPlan(incoming(), userId, planId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(planId)
+          && isValidStudyPlan(incoming(), userId, planId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().planId == existing().planId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Toggle checked study tasks
+            incoming().diff(existing()).affectedKeys().hasOnly(['checkedTasks', 'updatedAt']) ||
+            // Action: Replace generated 4-week study plan
+            incoming().diff(existing()).affectedKeys().hasOnly(['summary', 'dailyHours', 'weeks', 'checkedTasks', 'updatedAt'])
+          )
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if false;
+      }
+
+      match /customTopics/{topicId} {
+        allow get: if isValidId(userId) && isValidId(topicId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(topicId)
+          && isValidCustomTopic(incoming(), userId, topicId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(topicId)
+          && isValidCustomTopic(incoming(), userId, topicId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().topicId == existing().topicId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'subtopics', 'objectives', 'summaryNotes', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(topicId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /generatedQuestions/{questionId} {
+        allow get: if isValidId(userId) && isValidId(questionId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(questionId)
+          && isValidGeneratedQuestion(incoming(), userId, questionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(questionId)
+          && isValidGeneratedQuestion(incoming(), userId, questionId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().questionId == existing().questionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'topicTitle', 'solutionSteps', 'commonTrap', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(questionId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /bookmarks/{questionId} {
+        allow get: if isValidId(userId) && isValidId(questionId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(questionId)
+          && isValidBookmarkedQuestion(incoming(), userId, questionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(questionId)
+          && isValidBookmarkedQuestion(incoming(), userId, questionId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().questionId == existing().questionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'note', 'bookmarkedAtIso', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isOwnerVerified(userId)
+          && isValidId(userId)
+          && isValidId(questionId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    match /flaggedIssues/{issueId} {
+      allow get: if isValidId(issueId) && isSignedInVerified() && existing().reporterId == request.auth.uid;
+      allow list: if isSignedInVerified() && existing().reporterId == request.auth.uid;
+
+      allow create: if isSignedInVerified()
+        && isValidId(issueId)
+        && isValidFlaggedIssue(incoming(), issueId)
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /leaderboard/{userId} {
+      // Non-PII public study leaderboard standings; owner-verified writes only
+      allow get, list: if true;
+      allow create: if isOwnerVerified(userId)
+        && isValidId(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isOwnerVerified(userId)
+        && isValidId(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

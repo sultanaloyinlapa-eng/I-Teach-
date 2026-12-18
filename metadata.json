@@ -1,0 +1,6 @@
+{
+  "name": "I-Teach",
+  "description": "Free Nigerian JAMB UTME AI Science Tutor and authentic CBT simulator covering Use of English, Mathematics, Physics, Chemistry, Biology, and science electives.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
