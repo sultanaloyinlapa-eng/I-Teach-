@@ -211,3 +211,28 @@ export interface FlaggedIssue {
   note: string;
   created_at: string;
 }
+
+export interface QuizChallenge {
+  challengeId: string;
+  creatorUid: string;
+  creatorName: string;
+  title: string;
+  subjectId: SubjectId | 'mixed';
+  mode: 'topic_sprint' | 'subject_drill' | 'full_utme';
+  timeLimitSeconds: number;
+  questionCount: number;
+  questions: QuestionItem[];
+  createdAtIso?: string;
+}
+
+export interface ChallengeAttempt {
+  attemptId: string;
+  challengeId: string;
+  playerUid: string;
+  playerName: string;
+  photoURL?: string;
+  correctCount: number;
+  totalQuestions: number;
+  durationSeconds: number;
+  submittedAtIso?: string;
+}

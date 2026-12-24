@@ -14,6 +14,7 @@ import {
   FileText,
   Flag,
   Lightbulb,
+  Printer,
   Sparkles,
   Volume2,
   VolumeX,
@@ -46,6 +47,7 @@ interface LessonViewerProps {
   onFlagQuestion: (questionId: string) => void;
   bookmarkedIds?: Set<string>;
   onToggleBookmark?: (question: QuestionItem) => void;
+  onPrintWorksheet?: (includeAnswers: boolean) => void;
 }
 
 function speakLessonSummary(lesson: LessonContent, stop: boolean, onEnd?: () => void) {
@@ -81,6 +83,7 @@ export const LessonViewer: React.FC<LessonViewerProps> = ({
   onFlagQuestion,
   bookmarkedIds,
   onToggleBookmark,
+  onPrintWorksheet,
 }) => {
   const [step3Input, setStep3Input] = useState('');
   const [step3Checked, setStep3Checked] = useState<'idle' | 'correct' | 'revealed'>('idle');
@@ -90,6 +93,7 @@ export const LessonViewer: React.FC<LessonViewerProps> = ({
   const [flaggedIds, setFlaggedIds] = useState<Record<string, boolean>>({});
   const [notesExpanded, setNotesExpanded] = useState(true);
   const [copiedNotes, setCopiedNotes] = useState(false);
+  const [includeAnswersOnPrint, setIncludeAnswersOnPrint] = useState(true);
 
   useEffect(() => {
     return () => {
@@ -214,6 +218,31 @@ export const LessonViewer: React.FC<LessonViewerProps> = ({
               {isSpeaking ? <VolumeX className="h-3.5 w-3.5 text-amber-600" /> : <Volume2 className="h-3.5 w-3.5 text-emerald-600" />}
               {isSpeaking ? 'Stop Audio' : 'Listen'}
             </button>
+          )}
+          {onPrintWorksheet && (
+            <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => onPrintWorksheet(includeAnswersOnPrint)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                title="Save or print clean A4 PDF worksheet"
+              >
+                <Printer className="h-3.5 w-3.5 text-emerald-600" />
+                PDF Worksheet
+              </button>
+              <button
+                type="button"
+                onClick={() => setIncludeAnswersOnPrint((v) => !v)}
+                className={`border-l border-slate-200 dark:border-slate-700 px-2.5 py-2 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  includeAnswersOnPrint
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                    : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+                title="Toggle whether Answer Key page is included in PDF export"
+              >
+                {includeAnswersOnPrint ? '+ Key' : 'No Key'}
+              </button>
+            </div>
           )}
           <button
             type="button"

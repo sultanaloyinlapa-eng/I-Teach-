@@ -6,7 +6,14 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const buildId = process.env.ITEACH_BUILD_ID || `v${Date.now().toString(36)}`;
+  const builtAt = new Date().toISOString();
+
   return {
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+      __APP_BUILT_AT__: JSON.stringify(builtAt),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -48,7 +55,7 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           skipWaiting: true,
           clientsClaim: true,
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /\/version\.json$/],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
           globIgnores: ['**/aistudio/**'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
@@ -87,9 +94,7 @@ export default defineConfig(() => {
           enabled: false,
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies src/assets into dist/ and emits version.json for client auto-update detection.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -102,6 +107,13 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.join(distDir, 'version.json'),
+              JSON.stringify({buildId, builtAt}, null, 2),
+              'utf-8',
+            );
           }
         },
       },

@@ -504,6 +504,80 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidQuizChallenge(data, challengeId) {
+      return data.keys().hasAll([
+          'challengeId',
+          'creatorUid',
+          'creatorName',
+          'title',
+          'subjectId',
+          'mode',
+          'timeLimitSeconds',
+          'questionCount',
+          'questions',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'challengeId',
+          'creatorUid',
+          'creatorName',
+          'title',
+          'subjectId',
+          'mode',
+          'timeLimitSeconds',
+          'questionCount',
+          'questions',
+          'createdAt'
+        ])
+        && isValidId(data.challengeId) && data.challengeId == challengeId
+        && data.creatorUid is string && data.creatorUid == request.auth.uid
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 100
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && (data.subjectId == 'mixed' || isValidSubjectId(data.subjectId))
+        && data.mode in ['topic_sprint', 'subject_drill', 'full_utme']
+        && data.timeLimitSeconds is int && data.timeLimitSeconds >= 60 && data.timeLimitSeconds <= 7200
+        && data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 20
+        && data.questions is list
+        && data.questions.size() >= 1
+        && data.questions.size() <= 20
+        && data.questions.size() == data.questionCount
+        && data.questions[0] is map
+        && data.createdAt is timestamp;
+    }
+
+    function isValidChallengeAttempt(data, challengeId, attemptId) {
+      return data.keys().hasAll([
+          'attemptId',
+          'challengeId',
+          'playerUid',
+          'playerName',
+          'correctCount',
+          'totalQuestions',
+          'durationSeconds',
+          'submittedAt'
+        ])
+        && data.keys().hasOnly([
+          'attemptId',
+          'challengeId',
+          'playerUid',
+          'playerName',
+          'photoURL',
+          'correctCount',
+          'totalQuestions',
+          'durationSeconds',
+          'submittedAt'
+        ])
+        && isValidId(data.attemptId) && data.attemptId == request.auth.uid && data.attemptId == attemptId
+        && isValidId(data.challengeId) && data.challengeId == challengeId
+        && data.playerUid is string && data.playerUid == request.auth.uid && data.playerUid == attemptId
+        && data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 100
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 20
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= data.totalQuestions
+        && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 7200
+        && data.submittedAt is timestamp;
+    }
+
     // === Collection Rules ===
 
     match /users/{userId} {
@@ -777,6 +851,48 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().updatedAt == request.time;
       allow delete: if false;
+    }
+
+    match /challenges/{challengeId} {
+      // Direct invite links are readable by ID; listing is limited to challenges created by the signed-in user
+      allow get: if isValidId(challengeId);
+      allow list: if isSignedInVerified() && existing().creatorUid == request.auth.uid;
+
+      allow create: if isSignedInVerified()
+        && isValidId(challengeId)
+        && isValidQuizChallenge(incoming(), challengeId)
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+
+      match /attempts/{attemptId} {
+        allow get: if isValidId(challengeId) && isValidId(attemptId);
+        allow list: if isValidId(challengeId) && existing().challengeId == challengeId;
+
+        allow create: if isOwnerVerified(attemptId)
+          && isValidId(challengeId)
+          && isValidId(attemptId)
+          && isValidChallengeAttempt(incoming(), challengeId, attemptId)
+          && incoming().submittedAt == request.time
+          && exists(/databases/$(database)/documents/challenges/$(challengeId));
+
+        allow update: if isOwnerVerified(attemptId)
+          && isValidId(challengeId)
+          && isValidId(attemptId)
+          && isValidChallengeAttempt(incoming(), challengeId, attemptId)
+          && incoming().attemptId == existing().attemptId
+          && incoming().challengeId == existing().challengeId
+          && incoming().playerUid == existing().playerUid
+          && incoming().totalQuestions == existing().totalQuestions
+          && incoming().submittedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'playerName', 'photoURL', 'correctCount', 'durationSeconds', 'submittedAt'
+          ])
+          && exists(/databases/$(database)/documents/challenges/$(challengeId));
+
+        allow delete: if false;
+      }
     }
   }
 }

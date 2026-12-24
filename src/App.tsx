@@ -12,6 +12,7 @@ import {
   ChevronUp,
   ClipboardList,
   Cloud,
+  Download,
   FileText,
   Flame,
   FlaskConical,
@@ -20,27 +21,34 @@ import {
   Layers,
   LogIn,
   LogOut,
+  Menu,
   Moon,
   Play,
   PlusCircle,
+  RefreshCw,
   RotateCcw,
   Search,
+  Share2,
   Sparkles,
   Sun,
   Trash2,
+  Trophy,
   User as UserIcon,
   Volume2,
+  X,
 } from 'lucide-react';
 import { MathText } from './components/MathText';
 import type {
   BookmarkedQuestion,
   CBTMode,
   CBTResult,
+  ChallengeAttempt,
   CourseTrackId,
   ErrorBankItem,
   FlaggedIssue,
   LessonContent,
   QuestionItem,
+  QuizChallenge,
   StudyTimetableResponse,
   SubjectId,
   SyllabusTopic,
@@ -57,7 +65,21 @@ import { BrandMark } from './components/BrandMark';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { ReadinessAnalytics } from './components/ReadinessAnalytics';
 import { PeerLeaderboardView } from './components/PeerLeaderboardView';
+import { PrintableSheet, type PrintJob } from './components/PrintableSheet';
 import { postJson, postSse } from './utils/api';
+import {
+  buildStudentBackupPayload,
+  downloadBackupJson,
+  parseAndSanitizeBackupJson,
+  shareOrCopyLink,
+} from './utils/exportUtils';
+import {
+  applyPendingUpdate,
+  consumeJustUpdatedNotice,
+  getAppUpdateState,
+  subscribeToAppUpdate,
+  type AppUpdateState,
+} from './utils/autoUpdater';
 import { auth, signInWithGoogle, signOutUser } from './firebase';
 import {
   deleteCustomTopicFromCloud,
@@ -77,10 +99,22 @@ import {
 } from './services/userSync';
 import type { CloudSyncSessionState } from './services/userSync';
 import { resolveStudentDisplayName, upsertLeaderboardEntry } from './services/leaderboardService';
+import {
+  buildChallengeShareUrl,
+  createQuizChallenge,
+  fetchChallengeAttempts,
+  fetchMyCreatedChallenges,
+  fetchQuizChallenge,
+  sortChallengeAttempts,
+  submitChallengeAttempt,
+} from './services/challengeService';
 
 // Lazy-load secondary workspace views so Landing & Dashboard paint immediately
 const CBTSimulator = lazy(() =>
   import('./components/CBTSimulator').then((m) => ({ default: m.CBTSimulator })),
+);
+const ChallengeArenaView = lazy(() =>
+  import('./components/ChallengeArenaView').then((m) => ({ default: m.ChallengeArenaView })),
 );
 const ErrorBankView = lazy(() =>
   import('./components/ErrorBankView').then((m) => ({ default: m.ErrorBankView })),
@@ -104,7 +138,15 @@ const StudentProfileView = lazy(() =>
   import('./components/StudentProfileView').then((m) => ({ default: m.StudentProfileView })),
 );
 
-type ActiveTab = 'dashboard' | 'syllabus' | 'study_lab' | 'cbt' | 'error_bank' | 'study_plan' | 'profile';
+type ActiveTab =
+  | 'dashboard'
+  | 'syllabus'
+  | 'study_lab'
+  | 'cbt'
+  | 'challenge'
+  | 'error_bank'
+  | 'study_plan'
+  | 'profile';
 type StudyLabTool = 'formulas' | 'chemistry' | 'flashcards' | 'english';
 
 const STORAGE_KEYS = {
@@ -292,8 +334,22 @@ export default function App() {
   const lessonAbortRef = useRef<AbortController | null>(null);
 
   const [cbtLaunchConfig, setCbtLaunchConfig] = useState<{ mode?: CBTMode; topic?: SyllabusTopic | null }>({});
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [printJob, setPrintJob] = useState<PrintJob | null>(null);
+
+  // Quiz Challenge Arena state
+  const [activeChallenge, setActiveChallenge] = useState<QuizChallenge | null>(null);
+  const [racingChallenge, setRacingChallenge] = useState<QuizChallenge | null>(null);
+  const [challengeLoading, setChallengeLoading] = useState(false);
+  const [challengeError, setChallengeError] = useState<string | null>(null);
+  const [challengeAttempts, setChallengeAttempts] = useState<ChallengeAttempt[]>([]);
+  const [attemptsLoading, setAttemptsLoading] = useState(false);
+  const [myChallenges, setMyChallenges] = useState<QuizChallenge[]>([]);
+  const [copiedChallengeId, setCopiedChallengeId] = useState<string | null>(null);
+
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const [updateState, setUpdateState] = useState<AppUpdateState>(() => getAppUpdateState());
 
   // AI Tutor Drawer state
   const [tutorOpen, setTutorOpen] = useState(false);
@@ -315,10 +371,92 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const unsub = subscribeToAppUpdate(setUpdateState);
+    if (consumeJustUpdatedNotice()) {
+      showToast('I-Teach updated automatically to the newest version!');
+    }
     return () => {
+      unsub();
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
+  }, [showToast]);
+
+  const triggerPrint = useCallback((job: PrintJob) => {
+    setPrintJob(job);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        window.print();
+      });
+    });
   }, []);
+
+  useEffect(() => {
+    const handleAfterPrint = () => setPrintJob(null);
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => window.removeEventListener('afterprint', handleAfterPrint);
+  }, []);
+
+  const loadStandingsForChallenge = useCallback(async (challengeId: string) => {
+    setAttemptsLoading(true);
+    try {
+      const list = await fetchChallengeAttempts(challengeId);
+      setChallengeAttempts(list);
+    } catch {
+      // Keep any existing local standings
+    } finally {
+      setAttemptsLoading(false);
+    }
+  }, []);
+
+  const handleOpenChallengeById = useCallback(
+    async (challengeId: string) => {
+      const cleanId = challengeId.trim();
+      if (!cleanId) return;
+      setActiveLessonTopic(null);
+      setRacingChallenge(null);
+      setActiveTab('challenge');
+      setChallengeLoading(true);
+      setChallengeError(null);
+
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set('challenge', cleanId);
+        window.history.replaceState({}, '', nextUrl.toString());
+      } catch {
+        // Ignore history errors
+      }
+
+      try {
+        const loaded = await fetchQuizChallenge(cleanId);
+        if (!loaded) {
+          setActiveChallenge(null);
+          setChallengeError('This quiz challenge link could not be found or has expired.');
+          return;
+        }
+        setActiveChallenge(loaded);
+        await loadStandingsForChallenge(loaded.challengeId);
+      } catch {
+        setActiveChallenge(null);
+        setChallengeError('Unable to reach the challenge server right now. Check your connection and retry.');
+      } finally {
+        setChallengeLoading(false);
+      }
+    },
+    [loadStandingsForChallenge],
+  );
+
+  // Detect ?challenge=<id> deep-links on initial load
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const challengeParam = params.get('challenge');
+      if (challengeParam) {
+        void handleOpenChallengeById(challengeParam);
+      }
+    } catch {
+      // Ignore URL parse errors
+    }
+  }, [handleOpenChallengeById]);
 
   // Sync dark mode on <html>
   useEffect(() => {
@@ -386,6 +524,7 @@ export default function App() {
 
       if (!user) {
         syncStateRef.current = createEmptySyncState();
+        setMyChallenges([]);
         setCloudSyncing(false);
         return;
       }
@@ -407,6 +546,11 @@ export default function App() {
         saveJsonSafe(STORAGE_KEYS.timetable, merged.timetable);
         saveJsonSafe(STORAGE_KEYS.timetableChecks, merged.timetableChecks);
         setSyllabusSubject(merged.profile.subjects[1] || merged.profile.subjects[0] || 'physics');
+        void fetchMyCreatedChallenges(user.uid)
+          .then((list) => {
+            if (active) setMyChallenges(list);
+          })
+          .catch(() => {});
         void upsertLeaderboardEntry(
           user.uid,
           merged.profile,
@@ -1048,6 +1192,192 @@ export default function App() {
     showToast('Student profile saved!');
   };
 
+  const handleCopyChallengeLink = useCallback(
+    async (challenge: QuizChallenge) => {
+      const shareUrl = buildChallengeShareUrl(challenge.challengeId);
+      const outcome = await shareOrCopyLink({
+        url: shareUrl,
+        title: `I-Teach Quiz Challenge: ${challenge.title}`,
+        text: `Race me on "${challenge.title}" (${challenge.questionCount} JAMB questions)!`,
+      });
+      setCopiedChallengeId(challenge.challengeId);
+      window.setTimeout(() => {
+        setCopiedChallengeId((cur) => (cur === challenge.challengeId ? null : cur));
+      }, 2600);
+      showToast(
+        outcome === 'shared'
+          ? 'Challenge invite shared!'
+          : outcome === 'copied'
+            ? 'Challenge invite link copied to clipboard!'
+            : 'Challenge ready — copy the link from the address bar.',
+      );
+    },
+    [showToast],
+  );
+
+  const handleCreateChallenge = useCallback(
+    async (params: {
+      title: string;
+      subjectId: SubjectId | 'mixed';
+      mode: 'topic_sprint' | 'subject_drill' | 'full_utme';
+      timeLimitSeconds: number;
+      questions: QuestionItem[];
+    }): Promise<QuizChallenge | null> => {
+      if (!authUser) {
+        setAuthError('Sign in with Google to publish and share friend quiz challenges.');
+        setAuthModalOpen(true);
+        return null;
+      }
+      try {
+        const created = await createQuizChallenge({
+          authUser,
+          profile: stateRef.current.profile,
+          ...params,
+        });
+        setActiveChallenge(created);
+        setMyChallenges((prev) => [created, ...prev.filter((c) => c.challengeId !== created.challengeId)].slice(0, 15));
+        setChallengeAttempts([]);
+        try {
+          const nextUrl = new URL(window.location.href);
+          nextUrl.searchParams.set('challenge', created.challengeId);
+          window.history.replaceState({}, '', nextUrl.toString());
+        } catch {
+          // Ignore URL error
+        }
+        await handleCopyChallengeLink(created);
+        return created;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Unable to create challenge link right now.');
+        return null;
+      }
+    },
+    [authUser, handleCopyChallengeLink, showToast],
+  );
+
+  const handleFinishChallengeAttempt = useCallback(
+    async (challenge: QuizChallenge, correctCount: number, durationSeconds: number) => {
+      setActiveChallenge(challenge);
+      if (authUser) {
+        try {
+          await submitChallengeAttempt({
+            authUser,
+            profile: stateRef.current.profile,
+            challengeId: challenge.challengeId,
+            correctCount,
+            totalQuestions: challenge.questionCount,
+            durationSeconds,
+          });
+          await loadStandingsForChallenge(challenge.challengeId);
+          showToast('Race score posted to Challenge Standings!');
+        } catch {
+          showToast('Completed challenge, but standings could not update right now.');
+        }
+      } else {
+        const previewAttempt: ChallengeAttempt = {
+          attemptId: `guest_${Date.now()}`,
+          challengeId: challenge.challengeId,
+          playerUid: 'guest',
+          playerName: `${resolveStudentDisplayName(stateRef.current.profile, null, null)} (Guest)`,
+          correctCount,
+          totalQuestions: challenge.questionCount,
+          durationSeconds,
+          submittedAtIso: new Date().toISOString(),
+        };
+        setChallengeAttempts((prev) => sortChallengeAttempts([previewAttempt, ...prev]));
+        showToast('Race finished! Sign in with Google to post your official standings.');
+      }
+    },
+    [authUser, loadStandingsForChallenge, showToast],
+  );
+
+  const handleExportBackupJson = useCallback(() => {
+    const payload = buildStudentBackupPayload({
+      profile: stateRef.current.profile,
+      topicProgress: stateRef.current.topicProgress,
+      errorBank: stateRef.current.errorBank,
+      cbtResults: stateRef.current.cbtResults,
+      timetable: stateRef.current.timetable,
+      timetableChecks: stateRef.current.timetableChecks,
+      customTopics: stateRef.current.customTopics,
+      bookmarks: stateRef.current.bookmarks,
+    });
+    const filename = downloadBackupJson(payload);
+    showToast(`Exported backup to ${filename}`);
+  }, [showToast]);
+
+  const handleImportBackupJson = useCallback(
+    async (file: File) => {
+      if (file.size > 5 * 1024 * 1024) {
+        throw new Error('Backup file is too large (max 5 MB).');
+      }
+      const rawText = await file.text();
+      const restored = parseAndSanitizeBackupJson(rawText);
+      const shouldBeOnboarded =
+        restored.profile.onboarded ||
+        Object.keys(restored.topicProgress).length > 0 ||
+        restored.cbtResults.length > 0;
+      const finalProfile: UserProfile = {
+        ...restored.profile,
+        onboarded: shouldBeOnboarded,
+      };
+
+      setProfile(finalProfile);
+      setTopicProgress(restored.topicProgress);
+      setErrorBank(restored.errorBank);
+      setCbtResults(restored.cbtResults);
+      setTimetable(restored.timetable);
+      setTimetableChecks(restored.timetableChecks);
+      setCustomTopics(restored.customTopics);
+      setBookmarks(restored.bookmarks);
+      setSyllabusSubject(finalProfile.subjects[1] || finalProfile.subjects[0] || 'physics');
+      saveJsonSafe(STORAGE_KEYS.timetable, restored.timetable);
+      saveJsonSafe(STORAGE_KEYS.timetableChecks, restored.timetableChecks);
+
+      if (authUser) {
+        const tasks: Promise<unknown>[] = [
+          syncProfileToCloud(authUser, finalProfile, syncStateRef.current),
+          ...Object.entries(restored.topicProgress).map(([tid, prog]) =>
+            syncTopicProgressToCloud(authUser.uid, tid, prog, syncStateRef.current, finalProfile),
+          ),
+          ...restored.errorBank.map((item) =>
+            syncErrorBankItemToCloud(authUser.uid, item, syncStateRef.current, finalProfile),
+          ),
+          ...restored.cbtResults
+            .slice(0, 20)
+            .map((res) => saveCBTResultToCloud(authUser.uid, res, syncStateRef.current, finalProfile)),
+          ...restored.customTopics.map((topic) =>
+            syncCustomTopicToCloud(authUser.uid, topic, syncStateRef.current, finalProfile),
+          ),
+          ...restored.bookmarks.map((bm) =>
+            syncBookmarkToCloud(authUser.uid, bm, syncStateRef.current, finalProfile),
+          ),
+          upsertLeaderboardEntry(
+            authUser.uid,
+            finalProfile,
+            restored.cbtResults,
+            authUser.displayName,
+            authUser.email,
+            authUser.photoURL,
+          ),
+        ];
+        if (restored.timetable) {
+          tasks.push(
+            saveStudyPlanToCloud(
+              authUser.uid,
+              restored.timetable,
+              restored.timetableChecks,
+              syncStateRef.current,
+              finalProfile,
+            ),
+          );
+        }
+        await Promise.allSettled(tasks);
+      }
+      showToast('Backup restored cleanly!');
+    },
+    [authUser, showToast],
+  );
+
   const handleCreateCustomTutorial = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanTitle = customTopicTitle.trim();
@@ -1209,15 +1539,24 @@ export default function App() {
     return map;
   }, [subjectStats]);
 
-  const navItems: Array<{ id: ActiveTab; label: string; mobileLabel: string; icon: React.ReactNode }> = [
-    { id: 'dashboard', label: 'Dashboard', mobileLabel: 'Home', icon: <GraduationCap className="h-4 w-4" /> },
-    { id: 'syllabus', label: 'Syllabus', mobileLabel: 'Syllabus', icon: <BookOpen className="h-4 w-4" /> },
-    { id: 'study_lab', label: 'Study Lab', mobileLabel: 'Lab', icon: <FlaskConical className="h-4 w-4" /> },
-    { id: 'cbt', label: 'CBT Exam', mobileLabel: 'CBT', icon: <Layers className="h-4 w-4" /> },
-    { id: 'error_bank', label: 'Error Bank', mobileLabel: 'Errors', icon: <ClipboardList className="h-4 w-4" /> },
-    { id: 'study_plan', label: 'Study Plan', mobileLabel: 'Plan', icon: <CalendarDays className="h-4 w-4" /> },
-    { id: 'profile', label: 'Profile', mobileLabel: 'Profile', icon: <UserIcon className="h-4 w-4" /> },
+  const desktopNavItems: Array<{ id: ActiveTab; label: string }> = [
+    { id: 'dashboard', label: 'Home' },
+    { id: 'syllabus', label: 'Syllabus' },
+    { id: 'study_lab', label: 'Study Lab' },
+    { id: 'cbt', label: 'CBT Exam' },
+    { id: 'challenge', label: 'Challenges' },
+    { id: 'study_plan', label: 'Study Plan' },
   ];
+
+  const mobileBottomTabs: Array<{ id: Exclude<ActiveTab, 'challenge' | 'error_bank' | 'study_plan' | 'profile'>; label: string; icon: React.ReactNode }> = [
+    { id: 'dashboard', label: 'Home', icon: <GraduationCap className="h-4 w-4" /> },
+    { id: 'syllabus', label: 'Syllabus', icon: <BookOpen className="h-4 w-4" /> },
+    { id: 'cbt', label: 'CBT', icon: <Layers className="h-4 w-4" /> },
+    { id: 'study_lab', label: 'Lab', icon: <FlaskConical className="h-4 w-4" /> },
+  ];
+
+  const isMenuRouteActive =
+    activeTab === 'challenge' || activeTab === 'error_bank' || activeTab === 'study_plan' || activeTab === 'profile';
 
   // Modules & filtered topics for Syllabus Explorer
   const currentSubjectModules = useMemo(() => {
@@ -1255,38 +1594,61 @@ export default function App() {
     });
   }, [syllabusSubject, syllabusModuleFilter, topicProgress, syllabusStatusFilter, syllabusSearch, getCombinedTopicsForSubject]);
 
+  const nextSuggestedTopic = subjectStats[1]?.nextTopic || subjectStats[0]?.nextTopic || null;
+  const studentFirstName = resolveStudentDisplayName(profile, authUser?.displayName, authUser?.email).split(' ')[0];
+
+  const clearChallengeQueryParam = useCallback(() => {
+    try {
+      const nextUrl = new URL(window.location.href);
+      if (nextUrl.searchParams.has('challenge')) {
+        nextUrl.searchParams.delete('challenge');
+        window.history.replaceState({}, '', nextUrl.toString());
+      }
+    } catch {
+      // Ignore history errors
+    }
+  }, []);
+
+  const navigateToTab = (tab: ActiveTab) => {
+    setMobileMenuOpen(false);
+    setActiveTab(tab);
+    if (tab !== 'syllabus') setActiveLessonTopic(null);
+    if (tab !== 'challenge') {
+      setRacingChallenge(null);
+      clearChallengeQueryParam();
+    }
+    if (tab === 'cbt') {
+      setRacingChallenge(null);
+      setCbtLaunchConfig({});
+    }
+  };
+
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <>
+    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 print:hidden overflow-x-clip">
       {/* Strict 3-Zone Top Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur">
-        <div className="mx-auto max-w-6xl w-full px-4 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-8">
+        <div className="mx-auto max-w-6xl w-full px-4 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-6">
           {/* Zone 1: Single-element Brand Emblem + Wordmark */}
           <button
             type="button"
-            onClick={() => {
-              setActiveLessonTopic(null);
-              setActiveTab('dashboard');
-            }}
+            onClick={() => navigateToTab('dashboard')}
             className="inline-flex items-center gap-2 text-lg font-bold tracking-tight text-indigo-950 dark:text-white whitespace-nowrap shrink-0 font-display"
           >
             <BrandMark className="h-7 w-7 shrink-0" />
             <span>I-Teach</span>
           </button>
 
-          {/* Zone 2: Concise single-line text nav links */}
+          {/* Zone 2: Concise single-line desktop nav links */}
           {profile.onboarded ? (
-            <nav className="hidden md:flex items-center gap-3 lg:gap-5 text-sm font-medium">
-              {navItems.map((item) => {
+            <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium">
+              {desktopNavItems.map((item) => {
                 const active = activeTab === item.id;
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      if (item.id !== 'syllabus') setActiveLessonTopic(null);
-                      if (item.id === 'cbt') setCbtLaunchConfig({});
-                    }}
+                    onClick={() => navigateToTab(item.id)}
                     className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                       active
                         ? 'border-emerald-600 text-indigo-950 dark:text-white font-semibold'
@@ -1302,8 +1664,62 @@ export default function App() {
             <div className="hidden md:block" />
           )}
 
-          {/* Zone 3: 1 Primary CTA */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Primary CTA + clean desktop utilities */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              className="hidden md:inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 h-9 w-9 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+              aria-label="Toggle light or dark reading mode"
+              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            >
+              {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-indigo-900" />}
+            </button>
+
+            {authReady && (
+              authUser ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (profile.onboarded) {
+                      navigateToTab('profile');
+                    } else {
+                      setAuthError(null);
+                      setAuthModalOpen(true);
+                    }
+                  }}
+                  className="hidden md:inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 h-9 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+                  title="Student profile & cloud sync"
+                >
+                  {authUser.photoURL ? (
+                    <img
+                      src={authUser.photoURL}
+                      alt={authUser.displayName || 'Student'}
+                      referrerPolicy="no-referrer"
+                      className="h-5 w-5 rounded-full object-cover"
+                    />
+                  ) : (
+                    <UserIcon className="h-3.5 w-3.5 text-emerald-600" />
+                  )}
+                  <span className="max-w-[96px] truncate">{studentFirstName}</span>
+                  <Cloud className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={authLoading}
+                  onClick={() => {
+                    setAuthError(null);
+                    setAuthModalOpen(true);
+                  }}
+                  className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-emerald-600/40 bg-emerald-50/70 dark:bg-emerald-950/40 px-3 h-9 text-xs font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/70 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  Sign in
+                </button>
+              )
+            )}
+
             <button
               type="button"
               onClick={() =>
@@ -1313,7 +1729,7 @@ export default function App() {
                     : `Track: ${profile.track_label}`,
                 )
               }
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 dark:bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 dark:bg-emerald-600 px-3.5 h-9 min-h-[36px] text-xs font-semibold text-white hover:opacity-90 whitespace-nowrap shrink-0"
             >
               <Bot className="h-3.5 w-3.5" />
               Ask AI Tutor
@@ -1322,115 +1738,9 @@ export default function App() {
         </div>
       </header>
 
-      {/* Workspace Utility Strip (Track Switch, Google Account Sync, PWA Install, Theme toggle) */}
-      <div className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900/60">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-xs">
-          <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300 min-w-0 max-w-full">
-            {profile.onboarded ? (
-              <>
-                <span className="font-medium text-slate-900 dark:text-white truncate">{profile.track_label}</span>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => setProfile((p) => ({ ...p, onboarded: false }))}
-                  className="text-indigo-700 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0"
-                >
-                  Change Track
-                </button>
-              </>
-            ) : (
-              <span>JAMB UTME Science Syllabus · Free AI Tutor</span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0">
-            {authReady && (
-              authUser ? (
-                <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/90 px-2.5 py-1 max-w-full overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthError(null);
-                      setAuthModalOpen(true);
-                    }}
-                    className="inline-flex items-center gap-2 hover:opacity-85"
-                    title="Manage account & cloud sync"
-                  >
-                    {authUser.photoURL && (
-                      <img
-                        src={authUser.photoURL}
-                        alt={authUser.displayName || 'Student'}
-                        referrerPolicy="no-referrer"
-                        className="h-4 w-4 rounded-full object-cover"
-                      />
-                    )}
-                    <span className="font-medium text-slate-800 dark:text-slate-100 max-w-[140px] truncate">
-                      {authUser.displayName || authUser.email}
-                    </span>
-                    <span className="text-[11px] text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 whitespace-nowrap">
-                      <Cloud className="h-3 w-3" />
-                      {cloudSyncing ? 'Syncing…' : 'Synced'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleSignOut()}
-                    className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 pl-1 border-l border-slate-200 dark:border-slate-700 whitespace-nowrap"
-                    title="Sign out"
-                  >
-                    <LogOut className="h-3 w-3" />
-                    <span className="hidden sm:inline">Sign out</span>
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={authLoading}
-                  onClick={() => {
-                    setAuthError(null);
-                    setAuthModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600/40 bg-emerald-50/70 dark:bg-emerald-950/40 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/70 disabled:opacity-50 whitespace-nowrap"
-                >
-                  <LogIn className="h-3.5 w-3.5" />
-                  {authLoading ? 'Signing in…' : 'Sign in with Google'}
-                </button>
-              )
-            )}
-            <PWAInstallButton />
-            {profile.onboarded && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveLessonTopic(null);
-                  setActiveTab('profile');
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                  activeTab === 'profile'
-                    ? 'border-emerald-600 bg-emerald-600 text-white'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
-                }`}
-              >
-                <UserIcon className="h-3.5 w-3.5" />
-                <span>Profile</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setDarkMode((d) => !d)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
-              aria-label="Toggle light or dark reading mode"
-            >
-              {darkMode ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5 text-indigo-900" />}
-              {darkMode ? 'Light Mode' : 'Dark Mode'}
-            </button>
-          </div>
-        </div>
-      </div>
-
       {/* Main Content Container */}
-      <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 py-6 md:py-8 pb-24 md:pb-12">
-        {!profile.onboarded ? (
+      <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 py-5 md:py-7 pb-24 md:pb-12">
+        {!profile.onboarded && activeTab !== 'challenge' && !(activeTab === 'cbt' && racingChallenge) ? (
           <LandingOnboarding
             onCompleteTrack={handleCompleteTrack}
             signedInUserName={authUser?.displayName || authUser?.email || null}
@@ -1442,13 +1752,14 @@ export default function App() {
             }}
           />
         ) : activeTab === 'dashboard' ? (
-          <div className="space-y-8">
+          <div className="space-y-6">
+            {/* Compact Guest Sync Strip */}
             {authReady && !authUser && (
-              <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/60 dark:bg-emerald-950/25 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/25 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-200">
                   <Cloud className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   <span>
-                    Studying as a guest on this browser. <strong>Sign in with Google</strong> to back up your mastered topics, Error Bank, and CBT scores across devices.
+                    Studying on this browser. <strong>Sign in with Google</strong> to sync progress &amp; join quiz challenges.
                   </span>
                 </div>
                 <button
@@ -1457,321 +1768,350 @@ export default function App() {
                     setAuthError(null);
                     setAuthModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 min-h-[36px] text-xs font-semibold text-white hover:bg-emerald-700 whitespace-nowrap"
                 >
                   <LogIn className="h-3.5 w-3.5" />
                   Sign in with Google
                 </button>
               </div>
             )}
-            {/* Study Hub Header + Quick Stats */}
-            <section className="flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('profile')}
-                    className="font-semibold text-indigo-800 dark:text-emerald-400 hover:underline"
-                  >
-                    {`${resolveStudentDisplayName(profile, authUser?.displayName, authUser?.email).split(' ')[0]}’s Study Hub`}
-                  </button>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">{totalMastered}/{totalTrackTopics} topics mastered</span>
-                  {profile.target_university && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{profile.target_university}</span>
-                    </>
-                  )}
-                </div>
-                <h1 className="mt-1 text-2xl md:text-3xl font-bold text-slate-900 dark:text-white">
-                  Ready to master today’s JAMB Science topics?
-                </h1>
-              </div>
 
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2.5 flex items-center gap-2.5">
-                  <Flame className="h-4 w-4 text-amber-500" />
-                  <div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">Study Streak</div>
-                    <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                      {profile.streak_days} {profile.streak_days === 1 ? 'day' : 'days'}
-                    </div>
+            {/* Bold Midnight Indigo Study Hub Hero */}
+            <section className="rounded-2xl bg-indigo-950 text-white p-5 sm:p-7 shadow-lg space-y-5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                <div className="space-y-2 max-w-2xl">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-indigo-200">
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('profile')}
+                      className="font-semibold text-emerald-400 hover:underline"
+                    >
+                      {`${studentFirstName}’s Study Hub`}
+                    </button>
+                    <span aria-hidden="true">·</span>
+                    <span>{profile.track_label}</span>
+                    <button
+                      type="button"
+                      onClick={() => setProfile((p) => ({ ...p, onboarded: false }))}
+                      className="text-indigo-200/90 hover:text-white underline underline-offset-2"
+                    >
+                      Switch Track
+                    </button>
+                    {profile.target_university && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{profile.target_university}</span>
+                      </>
+                    )}
+                  </div>
+
+                  <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+                    Ready to master today’s JAMB Science topics?
+                  </h1>
+
+                  <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => nextSuggestedTopic && void openLessonTopic(nextSuggestedTopic)}
+                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-3 min-h-[44px] text-xs sm:text-sm font-bold text-slate-950 transition-colors max-w-full"
+                    >
+                      <span className="truncate">
+                        Continue: {nextSuggestedTopic?.title || 'Start First Topic'}
+                      </span>
+                      <ArrowRight className="h-4 w-4 shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRacingChallenge(null);
+                        setCbtLaunchConfig({ mode: 'full_utme', topic: null });
+                        setActiveTab('cbt');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-900 hover:bg-indigo-800 border border-indigo-700 px-4 py-3 min-h-[44px] text-xs sm:text-sm font-semibold text-white transition-colors whitespace-nowrap"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      Launch CBT
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('challenge')}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-700/90 bg-indigo-900/50 hover:bg-indigo-900 px-3.5 py-3 min-h-[44px] text-xs font-semibold text-indigo-100 transition-colors whitespace-nowrap"
+                    >
+                      <Trophy className="h-3.5 w-3.5 text-amber-400" />
+                      Race Friends
+                    </button>
                   </div>
                 </div>
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2.5">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Solved Today</div>
-                  <div className="text-sm font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                    {profile.questions_answered_today} / 15 goal
+
+                {/* Compact KPI Trio */}
+                <div className="grid grid-cols-3 gap-2.5 shrink-0">
+                  <div className="rounded-xl border border-indigo-800/80 bg-indigo-900/50 px-3.5 py-3">
+                    <div className="text-[11px] text-indigo-200">Mastered</div>
+                    <div className="mt-1 text-base sm:text-lg font-bold font-mono tabular-nums text-white">
+                      {totalMastered}/{totalTrackTopics}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-indigo-800/80 bg-indigo-900/50 px-3.5 py-3">
+                    <div className="text-[11px] text-indigo-200 flex items-center gap-1">
+                      <Flame className="h-3 w-3 text-amber-400" />
+                      Streak
+                    </div>
+                    <div className="mt-1 text-base sm:text-lg font-bold font-mono tabular-nums text-white">
+                      {profile.streak_days}d
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-indigo-800/80 bg-indigo-900/50 px-3.5 py-3">
+                    <div className="text-[11px] text-indigo-200">Today</div>
+                    <div className="mt-1 text-base sm:text-lg font-bold font-mono tabular-nums text-emerald-400">
+                      {profile.questions_answered_today}/15
+                    </div>
                   </div>
                 </div>
               </div>
             </section>
 
-            {/* I-Teach Student Peer Leaderboard */}
-            <PeerLeaderboardView
-              authUser={authUser}
-              profile={profile}
-              cbtResults={cbtResults}
-              onEditProfile={() => setActiveTab('profile')}
-              onSignIn={() => {
-                setAuthError(null);
-                setAuthModalOpen(true);
-              }}
-            />
-
-            {/* Quick Launch Bar */}
-            <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {/* Quick Jumps Strip */}
+            <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <button
                 type="button"
-                onClick={() => {
-                  const next = subjectStats[1]?.nextTopic || subjectStats[0]?.nextTopic;
-                  if (next) void openLessonTopic(next);
-                }}
-                className="rounded-xl border border-emerald-600 bg-emerald-600 p-4 text-left text-white hover:bg-emerald-700 transition-colors"
+                onClick={() => navigateToTab('error_bank')}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-indigo-300 dark:hover:border-emerald-500/60 min-h-[44px]"
               >
-                <div className="text-xs text-emerald-100">Continue Learning</div>
-                <div className="mt-1 text-sm font-semibold truncate">
-                  {subjectStats[1]?.nextTopic?.title || 'Start First Science Topic'}
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>Error Bank</span>
+                  <ClipboardList className="h-4 w-4 text-rose-500" />
                 </div>
-                <div className="mt-2 inline-flex items-center gap-1 text-xs font-medium">
-                  Open 5-Step Lesson <ArrowRight className="h-3.5 w-3.5" />
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setCbtLaunchConfig({ mode: 'full_utme', topic: null });
-                  setActiveTab('cbt');
-                }}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left transition-all duration-200 ease-out hover:scale-[1.015] hover:-translate-y-0.5 hover:shadow-md dark:hover:shadow-slate-950/60 hover:border-indigo-400 dark:hover:border-emerald-500/60 active:scale-[0.99] motion-reduce:transform-none"
-              >
-                <div className="text-xs text-slate-500 dark:text-slate-400">UTME Mock</div>
-                <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">Launch CBT Simulator</div>
-                <div className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-indigo-800 dark:text-emerald-400">
-                  4 subjects · Basic calc <Play className="h-3 w-3" />
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('error_bank')}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left transition-all duration-200 ease-out hover:scale-[1.015] hover:-translate-y-0.5 hover:shadow-md dark:hover:shadow-slate-950/60 hover:border-indigo-400 dark:hover:border-emerald-500/60 active:scale-[0.99] motion-reduce:transform-none"
-              >
-                <div className="text-xs text-slate-500 dark:text-slate-400">Mistake Notebook</div>
-                <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-white font-mono tabular-nums">
+                <div className="mt-1 text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-white">
                   {errorBank.length} Saved Questions
                 </div>
-                <div className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-indigo-800 dark:text-emerald-400">
-                  Review Error Bank <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateToTab('challenge')}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-indigo-300 dark:hover:border-emerald-500/60 min-h-[44px]"
+              >
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>Friend Races</span>
+                  <Share2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                </div>
+                <div className="mt-1 text-sm font-bold text-slate-900 dark:text-white">
+                  Quiz Challenges
                 </div>
               </button>
 
               <button
                 type="button"
-                onClick={() => setActiveTab('study_plan')}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left transition-all duration-200 ease-out hover:scale-[1.015] hover:-translate-y-0.5 hover:shadow-md dark:hover:shadow-slate-950/60 hover:border-indigo-400 dark:hover:border-emerald-500/60 active:scale-[0.99] motion-reduce:transform-none"
+                onClick={() => navigateToTab('study_plan')}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-indigo-300 dark:hover:border-emerald-500/60 min-h-[44px]"
               >
-                <div className="text-xs text-slate-500 dark:text-slate-400">Personalized Schedule</div>
-                <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">AI Study Timetable</div>
-                <div className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-indigo-800 dark:text-emerald-400">
-                  {timetable ? 'View 4-week plan' : 'Generate plan'} <Sparkles className="h-3 w-3" />
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>Schedule</span>
+                  <CalendarDays className="h-4 w-4 text-indigo-700 dark:text-indigo-400" />
+                </div>
+                <div className="mt-1 text-sm font-bold text-slate-900 dark:text-white">
+                  {timetable ? '4-Week Study Plan' : 'Build AI Timetable'}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateToTab('profile')}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-indigo-300 dark:hover:border-emerald-500/60 min-h-[44px]"
+              >
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>Portability</span>
+                  <Download className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                </div>
+                <div className="mt-1 text-sm font-bold text-slate-900 dark:text-white">
+                  Profile &amp; JSON Backup
                 </div>
               </button>
             </section>
 
-            {/* Readiness Score & Speed Analytics */}
-            <ReadinessAnalytics
-              profile={profile}
-              cbtResults={cbtResults}
-              masteredBySubject={masteredBySubject}
-              onLaunchCBT={() => {
-                setCbtLaunchConfig({ mode: 'topic_sprint', topic: null });
-                setActiveTab('cbt');
-              }}
-            />
-
-            {/* JAMB Study Studio Launch Strip */}
-            <section className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">JAMB Study Studio</h2>
-                <button
-                  type="button"
-                  onClick={() => openStudyLab('formulas')}
-                  className="text-xs font-semibold text-indigo-800 dark:text-emerald-400 hover:underline"
-                >
-                  Open All Interactive Labs
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <button
-                  type="button"
-                  onClick={() => openStudyLab('formulas')}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left transition-all duration-200 ease-out hover:scale-[1.015] hover:-translate-y-0.5 hover:shadow-md dark:hover:shadow-slate-950/60 hover:border-indigo-400 dark:hover:border-emerald-500/60 active:scale-[0.99] motion-reduce:transform-none"
-                >
-                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                    <span>Quick Reference</span>
-                    <FunctionSquare className="h-4 w-4 text-indigo-700 dark:text-emerald-400" />
-                  </div>
-                  <div className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white">Formula Cheat Sheet</div>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Physics, Chemistry &amp; Maths equations ready to review.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => openStudyLab('chemistry')}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left transition-all duration-200 ease-out hover:scale-[1.015] hover:-translate-y-0.5 hover:shadow-md dark:hover:shadow-slate-950/60 hover:border-indigo-400 dark:hover:border-emerald-500/60 active:scale-[0.99] motion-reduce:transform-none"
-                >
-                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                    <span>Chemistry Bench</span>
-                    <Atom className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                  </div>
-                  <div className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white">
-                    Periodic Table &amp; Chem Lab
-                  </div>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    42 UTME elements, cation/anion tests &amp; Ion Quiz.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => openStudyLab('flashcards', 'flashcards')}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left transition-all duration-200 ease-out hover:scale-[1.015] hover:-translate-y-0.5 hover:shadow-md dark:hover:shadow-slate-950/60 hover:border-indigo-400 dark:hover:border-emerald-500/60 active:scale-[0.99] motion-reduce:transform-none"
-                >
-                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                    <span>Active Recall &amp; SBE</span>
-                    <Volume2 className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                  </div>
-                  <div className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white">
-                    2-Min Flashcards &amp; Oral
-                  </div>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Sprint cards, Error Bank deck &amp; British audio drills.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => openStudyLab('english')}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left transition-all duration-200 ease-out hover:scale-[1.015] hover:-translate-y-0.5 hover:shadow-md dark:hover:shadow-slate-950/60 hover:border-indigo-400 dark:hover:border-emerald-500/60 active:scale-[0.99] motion-reduce:transform-none"
-                >
-                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                    <span>Use of English (25 Marks)</span>
-                    <BookOpen className="h-4 w-4 text-indigo-700 dark:text-emerald-400" />
-                  </div>
-                  <div className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white">
-                    English &amp; Novel Studio
-                  </div>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Split passages, 10-gap Cloze &amp; Wounds to Wings quiz.
-                  </p>
-                </button>
-              </div>
-            </section>
-
-            {/* 4 Subject Progress Cards */}
-            <section className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">Your 4 JAMB Subjects</h2>
-                <div className="flex items-center gap-4 text-xs font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => openStudyLab('formulas')}
-                    className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
-                  >
-                    <FunctionSquare className="h-3.5 w-3.5" />
-                    Formula Cheat Sheet
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveLessonTopic(null);
-                      setActiveTab('syllabus');
-                    }}
-                    className="text-indigo-800 dark:text-emerald-400 hover:underline whitespace-nowrap"
-                  >
-                    Explore Full Syllabus
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {subjectStats.map(({ subject, totalTopics, masteredCount, avgScore, nextTopic }) => {
-                  const pct = totalTopics > 0 ? Math.round((masteredCount / totalTopics) * 100) : 0;
-                  return (
-                    <div
-                      key={subject.id}
-                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4 transition-all duration-200 ease-out hover:scale-[1.01] hover:-translate-y-0.5 hover:shadow-md dark:hover:shadow-slate-950/60 hover:border-indigo-300 dark:hover:border-emerald-500/50 motion-reduce:transform-none"
+            {/* Clean 2-Column Workspace Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Primary Learning Column */}
+              <div className="lg:col-span-7 space-y-6">
+                {/* 4 Subject Progress Cards */}
+                <section className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-white">Your 4 JAMB Subjects</h2>
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('syllabus')}
+                      className="text-xs font-semibold text-indigo-800 dark:text-emerald-400 hover:underline whitespace-nowrap"
                     >
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="text-base font-bold text-slate-900 dark:text-white">{subject.name}</h3>
-                          <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                            {masteredCount}/{totalTopics} mastered
-                            {avgScore !== null && ` · Avg ${avgScore}%`}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{subject.description}</p>
-                        <div className="mt-3 h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                          <div className="h-full rounded-full bg-emerald-600 transition-all" style={{ width: `${pct}%` }} />
-                        </div>
-                      </div>
+                      Explore Full Syllabus
+                    </button>
+                  </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                        <button
-                          type="button"
-                          onClick={() => nextTopic && void openLessonTopic(nextTopic)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 dark:bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90"
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    {subjectStats.map(({ subject, totalTopics, masteredCount, avgScore, nextTopic }) => {
+                      const pct = totalTopics > 0 ? Math.round((masteredCount / totalTopics) * 100) : 0;
+                      return (
+                        <div
+                          key={subject.id}
+                          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-col justify-between gap-3.5 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-indigo-300 dark:hover:border-emerald-500/50"
                         >
-                          Learn Next Topic
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveLessonTopic(null);
-                            setSyllabusSubject(subject.id);
-                            setActiveTab('syllabus');
-                          }}
-                          className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline"
-                        >
-                          View All {totalTopics} Topics
-                        </button>
-                      </div>
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <h3 className="text-base font-bold text-slate-900 dark:text-white">{subject.shortName}</h3>
+                              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                {masteredCount}/{totalTopics}
+                                {avgScore !== null && ` · ${avgScore}%`}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 line-clamp-2">{subject.description}</p>
+                            <div className="mt-3 h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                              <div className="h-full rounded-full bg-emerald-600 transition-all" style={{ width: `${pct}%` }} />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                            <button
+                              type="button"
+                              onClick={() => nextTopic && void openLessonTopic(nextTopic)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 dark:bg-emerald-600 px-3.5 py-2 min-h-[38px] text-xs font-semibold text-white hover:opacity-90 whitespace-nowrap"
+                            >
+                              Learn Next
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveLessonTopic(null);
+                                setSyllabusSubject(subject.id);
+                                setActiveTab('syllabus');
+                              }}
+                              className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline whitespace-nowrap"
+                            >
+                              {totalTopics} Topics
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* Readiness Score & Speed Analytics */}
+                <ReadinessAnalytics
+                  profile={profile}
+                  cbtResults={cbtResults}
+                  masteredBySubject={masteredBySubject}
+                  onLaunchCBT={() => {
+                    setRacingChallenge(null);
+                    setCbtLaunchConfig({ mode: 'topic_sprint', topic: null });
+                    setActiveTab('cbt');
+                  }}
+                />
+
+                {/* Recent CBT Score History */}
+                {cbtResults.length > 0 && (
+                  <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+                    <h2 className="text-base font-bold text-slate-900 dark:text-white">Recent CBT Practice History</h2>
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {cbtResults.slice(0, 4).map((r) => (
+                        <div key={r.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div>
+                            <span className="font-semibold text-slate-900 dark:text-white capitalize">{r.mode.replace('_', ' ')}</span>
+                            <span aria-hidden="true"> · </span>
+                            <span className="text-slate-500 dark:text-slate-400">
+                              {r.subject_breakdown.map((s) => s.subject_name).join(', ')}
+                            </span>
+                          </div>
+                          <div className="font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
+                            {r.scaled_utme_score !== undefined
+                              ? `${r.scaled_utme_score} / 400`
+                              : `${r.correct_count}/${r.total_questions} (${Math.round((r.correct_count / r.total_questions) * 100)}%)`}
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  );
-                })}
+                  </section>
+                )}
               </div>
-            </section>
 
-            {/* Recent CBT Score History */}
-            {cbtResults.length > 0 && (
-              <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">Recent CBT Practice History</h2>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {cbtResults.slice(0, 5).map((r) => (
-                    <div key={r.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div>
-                        <span className="font-semibold text-slate-900 dark:text-white capitalize">{r.mode.replace('_', ' ')}</span>
-                        <span aria-hidden="true"> · </span>
-                        <span className="text-slate-500 dark:text-slate-400">
-                          {r.subject_breakdown.map((s) => s.subject_name).join(', ')}
-                        </span>
+              {/* Study Studio & Community Column */}
+              <div className="lg:col-span-5 space-y-6">
+                <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base font-bold text-slate-900 dark:text-white">JAMB Study Studio</h2>
+                    <button
+                      type="button"
+                      onClick={() => openStudyLab('formulas')}
+                      className="text-xs font-semibold text-indigo-800 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                    >
+                      Open All Labs
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => openStudyLab('formulas')}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 text-left hover:border-indigo-400 dark:hover:border-emerald-500/60 transition-colors"
+                    >
+                      <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                        <span>PDF Ready</span>
+                        <FunctionSquare className="h-4 w-4 text-indigo-700 dark:text-emerald-400" />
                       </div>
-                      <div className="font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
-                        {r.scaled_utme_score !== undefined
-                          ? `${r.scaled_utme_score} / 400`
-                          : `${r.correct_count}/${r.total_questions} (${Math.round((r.correct_count / r.total_questions) * 100)}%)`}
+                      <div className="mt-1 text-sm font-bold text-slate-900 dark:text-white">Formula Sheet</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openStudyLab('chemistry')}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 text-left hover:border-indigo-400 dark:hover:border-emerald-500/60 transition-colors"
+                    >
+                      <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                        <span>42 Elements</span>
+                        <Atom className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                       </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
+                      <div className="mt-1 text-sm font-bold text-slate-900 dark:text-white">Chem &amp; Ion Lab</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openStudyLab('flashcards', 'flashcards')}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 text-left hover:border-indigo-400 dark:hover:border-emerald-500/60 transition-colors"
+                    >
+                      <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                        <span>Audio &amp; Recall</span>
+                        <Volume2 className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                      </div>
+                      <div className="mt-1 text-sm font-bold text-slate-900 dark:text-white">Flashcards &amp; Oral</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openStudyLab('english')}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 text-left hover:border-indigo-400 dark:hover:border-emerald-500/60 transition-colors"
+                    >
+                      <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                        <span>25 Marks</span>
+                        <BookOpen className="h-4 w-4 text-indigo-700 dark:text-emerald-400" />
+                      </div>
+                      <div className="mt-1 text-sm font-bold text-slate-900 dark:text-white">English Studio</div>
+                    </button>
+                  </div>
+                </section>
+
+                {/* Peer Leaderboard */}
+                <PeerLeaderboardView
+                  authUser={authUser}
+                  profile={profile}
+                  cbtResults={cbtResults}
+                  onEditProfile={() => navigateToTab('profile')}
+                  onSignIn={() => {
+                    setAuthError(null);
+                    setAuthModalOpen(true);
+                  }}
+                />
+              </div>
+            </div>
           </div>
         ) : activeTab === 'syllabus' ? (
           activeLessonTopic ? (
@@ -1798,6 +2138,14 @@ export default function App() {
               onFlagQuestion={(qId) => handleFlagQuestion(qId, activeLessonTopic.subject_id)}
               bookmarkedIds={bookmarkedIds}
               onToggleBookmark={handleToggleBookmark}
+              onPrintWorksheet={(includeAnswers) =>
+                triggerPrint({
+                  kind: 'lesson_worksheet',
+                  topic: activeLessonTopic,
+                  lesson: cachedLessons[activeLessonTopic.topic_id] || null,
+                  includeAnswers,
+                })
+              }
             />
           ) : (
             <div className="space-y-6">
@@ -2210,6 +2558,14 @@ export default function App() {
                   userSubjects={profile.subjects}
                   onOpenTopic={(topic) => void openLessonTopic(topic)}
                   onOpenTutor={openTutor}
+                  onPrintSheet={(subjectLabel, formulas, constants) =>
+                    triggerPrint({
+                      kind: 'formula_sheet',
+                      subjectLabel,
+                      formulas,
+                      constants,
+                    })
+                  }
                 />
               ) : studyLabTool === 'chemistry' ? (
                 <ChemistryLabView onOpenTutor={openTutor} />
@@ -2236,14 +2592,66 @@ export default function App() {
               bookmarkedIds={bookmarkedIds}
               initialMode={cbtLaunchConfig.mode}
               initialTopic={cbtLaunchConfig.topic}
+              activeChallenge={racingChallenge}
+              challengeAttempts={challengeAttempts}
               onConsumeLaunchConfig={() => setCbtLaunchConfig({})}
               onCacheLesson={(lesson) => setCachedLessons((prev) => ({ ...prev, [lesson.topic_id]: lesson }))}
               onAddGeneratedQuestions={handleAddGeneratedQuestions}
               onToggleBookmark={handleToggleBookmark}
               onFinishTest={handleFinishCBT}
+              onFinishChallengeAttempt={(challenge, correctCount, durationSeconds) =>
+                void handleFinishChallengeAttempt(challenge, correctCount, durationSeconds)
+              }
+              onExitChallenge={() => {
+                setRacingChallenge(null);
+                clearChallengeQueryParam();
+                if (activeChallenge) {
+                  setActiveTab('challenge');
+                }
+              }}
+              onCreateChallenge={handleCreateChallenge}
+              onCopyChallengeLink={(challenge) => void handleCopyChallengeLink(challenge)}
+              onPrintReport={(result) =>
+                triggerPrint({
+                  kind: 'cbt_report',
+                  result,
+                  studentName: resolveStudentDisplayName(profile, authUser?.displayName, authUser?.email),
+                  trackLabel: profile.track_label,
+                })
+              }
               onOpenTopicByTitle={openTopicByTitle}
               onOpenTutor={openTutor}
               onFlagQuestion={handleFlagQuestion}
+            />
+          </Suspense>
+        ) : activeTab === 'challenge' ? (
+          <Suspense fallback={<ViewLoadingFallback />}>
+            <ChallengeArenaView
+              activeChallenge={activeChallenge}
+              challengeLoading={challengeLoading}
+              challengeError={challengeError}
+              attempts={challengeAttempts}
+              attemptsLoading={attemptsLoading}
+              myChallenges={myChallenges}
+              authUser={authUser}
+              copiedChallengeId={copiedChallengeId}
+              onStartChallengeRace={(challenge) => {
+                setRacingChallenge(challenge);
+                setActiveTab('cbt');
+              }}
+              onOpenChallengeById={(id) => void handleOpenChallengeById(id)}
+              onCopyInviteLink={(challenge) => void handleCopyChallengeLink(challenge)}
+              onRefreshStandings={(id) => void loadStandingsForChallenge(id)}
+              onCreateNewChallenge={() => {
+                setRacingChallenge(null);
+                setCbtLaunchConfig({ mode: 'subject_drill', topic: null });
+                setActiveTab('cbt');
+              }}
+              onBackToDashboard={() => navigateToTab('dashboard')}
+              onSignIn={() => {
+                setAuthError(null);
+                setAuthModalOpen(true);
+              }}
             />
           </Suspense>
         ) : activeTab === 'error_bank' ? (
@@ -2252,10 +2660,12 @@ export default function App() {
               items={errorBank}
               bookmarks={bookmarks}
               onPracticeErrors={() => {
+                setRacingChallenge(null);
                 setCbtLaunchConfig({ mode: 'error_bank', topic: null });
                 setActiveTab('cbt');
               }}
               onPracticeBookmarks={() => {
+                setRacingChallenge(null);
                 setCbtLaunchConfig({ mode: 'bookmarks', topic: null });
                 setActiveTab('cbt');
               }}
@@ -2280,7 +2690,9 @@ export default function App() {
               onSignInGoogle={() => void handleGoogleSignIn()}
               onSyncNow={() => void handleManualSync()}
               onSignOut={() => void handleSignOut()}
-              onBackToDashboard={() => setActiveTab('dashboard')}
+              onBackToDashboard={() => navigateToTab('dashboard')}
+              onExportBackupJson={handleExportBackupJson}
+              onImportBackupJson={handleImportBackupJson}
             />
           </Suspense>
         ) : (
@@ -2320,33 +2732,217 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation (Compact 56px height) */}
-      {profile.onboarded && (
+      {/* Mobile Bottom Navigation (5 clean thumb-zone tabs) */}
+      {(profile.onboarded || activeTab === 'challenge' || racingChallenge) && (
         <nav
           aria-label="Mobile navigation"
-          className="md:hidden fixed bottom-0 inset-x-0 z-30 h-14 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur grid grid-cols-7"
+          className="md:hidden fixed bottom-0 inset-x-0 z-30 h-16 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur grid grid-cols-5"
         >
-          {navItems.map((item) => {
+          {mobileBottomTabs.map((item) => {
             const active = activeTab === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  if (item.id !== 'syllabus') setActiveLessonTopic(null);
-                  if (item.id === 'cbt') setCbtLaunchConfig({});
-                }}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+                onClick={() => navigateToTab(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[11px] font-medium ${
                   active ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {item.icon}
-                <span className="truncate max-w-full px-0.5 whitespace-nowrap">{item.mobileLabel}</span>
+                <span className="truncate max-w-full px-0.5 whitespace-nowrap">{item.label}</span>
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((o) => !o)}
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[11px] font-medium ${
+              mobileMenuOpen || isMenuRouteActive
+                ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+            aria-expanded={mobileMenuOpen}
+            aria-label="Open workspace menu"
+          >
+            {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            <span className="whitespace-nowrap">Menu</span>
+          </button>
         </nav>
+      )}
+
+      {/* Slide-Up Mobile Menu Sheet */}
+      {mobileMenuOpen && (
+        <div className="md:hidden fixed inset-0 z-40">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px]"
+            aria-label="Close workspace menu"
+          />
+          <div className="fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 pb-8 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="mx-auto w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
+
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-slate-900 dark:text-white">Workspace &amp; Tools</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[240px]">
+                  {profile.track_label}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 h-10 w-10 text-slate-600 dark:text-slate-300"
+                aria-label="Close menu"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Destination Grid (>=44px touch targets) */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => navigateToTab('challenge')}
+                className={`rounded-xl border p-3.5 text-left min-h-[44px] flex items-center gap-2.5 text-xs font-semibold ${
+                  activeTab === 'challenge'
+                    ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100'
+                }`}
+              >
+                <Trophy className="h-4 w-4 text-amber-500 shrink-0" />
+                <span>Quiz Challenges</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateToTab('error_bank')}
+                className={`rounded-xl border p-3.5 text-left min-h-[44px] flex items-center gap-2.5 text-xs font-semibold ${
+                  activeTab === 'error_bank'
+                    ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100'
+                }`}
+              >
+                <ClipboardList className="h-4 w-4 text-rose-500 shrink-0" />
+                <span>Error Bank ({errorBank.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateToTab('study_plan')}
+                className={`rounded-xl border p-3.5 text-left min-h-[44px] flex items-center gap-2.5 text-xs font-semibold ${
+                  activeTab === 'study_plan'
+                    ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100'
+                }`}
+              >
+                <CalendarDays className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <span>Study Plan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateToTab('profile')}
+                className={`rounded-xl border p-3.5 text-left min-h-[44px] flex items-center gap-2.5 text-xs font-semibold ${
+                  activeTab === 'profile'
+                    ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100'
+                }`}
+              >
+                <UserIcon className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Profile &amp; Backup</span>
+              </button>
+            </div>
+
+            {/* Cloud Sync, Track & Theme Row */}
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+              {authReady && (
+                authUser ? (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setAuthError(null);
+                        setAuthModalOpen(true);
+                      }}
+                      className="flex items-center gap-2.5 min-w-0 text-left"
+                    >
+                      {authUser.photoURL && (
+                        <img
+                          src={authUser.photoURL}
+                          alt={authUser.displayName || 'Student'}
+                          referrerPolicy="no-referrer"
+                          className="h-6 w-6 rounded-full object-cover shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                          {authUser.displayName || authUser.email}
+                        </div>
+                        <div className="text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                          <Cloud className="h-3 w-3" />
+                          {cloudSyncing ? 'Syncing…' : 'Google Cloud Sync Active'}
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        void handleSignOut();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-2 min-h-[38px] text-xs font-medium text-rose-600 dark:text-rose-400"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      Sign out
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={authLoading}
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setAuthError(null);
+                      setAuthModalOpen(true);
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 min-h-[44px] text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    <LogIn className="h-4 w-4" />
+                    Sign in with Google for Cloud Sync
+                  </button>
+                )
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setProfile((p) => ({ ...p, onboarded: false }));
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2.5 min-h-[44px] text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Change Track
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDarkMode((d) => !d)}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2.5 min-h-[44px] text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                >
+                  {darkMode ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5 text-indigo-900" />}
+                  {darkMode ? 'Light Mode' : 'Dark Mode'}
+                </button>
+
+                <PWAInstallButton />
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Mounted AI Tutor Drawer (kept alive after first open to preserve conversation) */}
@@ -2387,8 +2983,25 @@ export default function App() {
         onSignOut={() => void handleSignOut()}
       />
 
-      {/* Offline Banner + Toast Notification */}
+      {/* Offline Banner + Pending Update + Toast Notification */}
       <OfflineIndicator />
+
+      {updateState.status === 'update_ready' && (
+        <div
+          role="status"
+          className="fixed bottom-20 md:bottom-6 left-4 z-50 flex items-center gap-3 rounded-xl border border-emerald-400/60 bg-indigo-950 text-white px-4 py-2.5 text-xs shadow-lg"
+        >
+          <span className="font-medium">New app update ready</span>
+          <button
+            type="button"
+            onClick={() => applyPendingUpdate()}
+            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 min-h-[36px] font-semibold text-slate-950 hover:bg-emerald-400"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Update Now
+          </button>
+        </div>
+      )}
 
       {toastMessage && (
         <div
@@ -2421,5 +3034,8 @@ export default function App() {
         </div>
       </footer>
     </div>
+
+    <PrintableSheet job={printJob} />
+    </>
   );
 }

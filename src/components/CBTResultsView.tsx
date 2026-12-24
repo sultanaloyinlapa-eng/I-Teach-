@@ -1,16 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bookmark,
   Bot,
+  Check,
   CheckCircle2,
+  Printer,
   RotateCcw,
+  Share2,
   Sparkles,
   Stethoscope,
   Target,
+  Trophy,
   XCircle,
 } from 'lucide-react';
-import type { CBTResult, QuestionItem, SubjectId } from '../types';
+import type { CBTResult, ChallengeAttempt, QuestionItem, QuizChallenge, SubjectId } from '../types';
 import { SUBJECTS } from '../data/syllabus';
 import { MathText } from './MathText';
 import { postJson, postSse } from '../utils/api';
@@ -32,27 +36,47 @@ interface MistakeDiagnosis {
 interface CBTResultsViewProps {
   result: CBTResult;
   bookmarkedIds?: Set<string>;
+  activeChallenge?: QuizChallenge | null;
+  challengeAttempts?: ChallengeAttempt[];
   onToggleBookmark?: (question: QuestionItem) => void;
   onRetakeNew: () => void;
   onGenerateFresh?: () => void;
   onPracticeMissed: () => void;
   onOpenTopicByTitle: (subjectId: SubjectId, topicTitle: string) => void;
   onOpenTutor: (context: string, prompt?: string, subjectName?: string) => void;
+  onPrintReport?: (result: CBTResult) => void;
+  onCreateChallenge?: () => Promise<QuizChallenge | null>;
+  onCopyChallengeLink?: (challenge: QuizChallenge) => void;
 }
 
 export const CBTResultsView: React.FC<CBTResultsViewProps> = ({
   result,
   bookmarkedIds,
+  activeChallenge,
+  challengeAttempts = [],
   onToggleBookmark,
   onRetakeNew,
   onGenerateFresh,
   onPracticeMissed,
   onOpenTopicByTitle,
   onOpenTutor,
+  onPrintReport,
+  onCreateChallenge,
+  onCopyChallengeLink,
 }) => {
   const [diagnosis, setDiagnosis] = useState<MistakeDiagnosis | null>(null);
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [docError, setDocError] = useState<string | null>(null);
+  const [creatingChallenge, setCreatingChallenge] = useState(false);
+  const [sharedChallenge, setSharedChallenge] = useState<QuizChallenge | null>(activeChallenge || null);
+  const [challengeShareError, setChallengeShareError] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  useEffect(() => {
+    setSharedChallenge(activeChallenge || null);
+    setChallengeShareError(null);
+    setCopiedLink(false);
+  }, [result.id, activeChallenge]);
 
   const accuracyPct = result.total_questions > 0 ? Math.round((result.correct_count / result.total_questions) * 100) : 0;
 
@@ -184,7 +208,43 @@ export const CBTResultsView: React.FC<CBTResultsViewProps> = ({
                 Re-test Missed ({result.missed_questions.length})
               </button>
             )}
-            {onGenerateFresh && result.mode !== 'error_bank' && (
+            {onCreateChallenge && !activeChallenge && result.total_questions >= 1 && (
+              <button
+                type="button"
+                disabled={creatingChallenge}
+                onClick={async () => {
+                  setCreatingChallenge(true);
+                  setChallengeShareError(null);
+                  try {
+                    const ch = await onCreateChallenge();
+                    if (ch) {
+                      setSharedChallenge(ch);
+                      setCopiedLink(true);
+                      window.setTimeout(() => setCopiedLink(false), 2500);
+                    }
+                  } catch (err) {
+                    setChallengeShareError(err instanceof Error ? err.message : 'Sign in with Google to share challenges.');
+                  } finally {
+                    setCreatingChallenge(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 px-4 py-2.5 text-xs font-semibold text-indigo-950 dark:text-emerald-300 hover:bg-indigo-100/80 dark:hover:bg-indigo-950/60 disabled:opacity-50 whitespace-nowrap"
+              >
+                {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Share2 className="h-3.5 w-3.5" />}
+                {creatingChallenge ? 'Creating Link…' : copiedLink ? 'Challenge Copied!' : 'Challenge Friends'}
+              </button>
+            )}
+            {onPrintReport && (
+              <button
+                type="button"
+                onClick={() => onPrintReport(result)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+              >
+                <Printer className="h-3.5 w-3.5 text-emerald-600" />
+                Export PDF Report
+              </button>
+            )}
+            {onGenerateFresh && result.mode !== 'error_bank' && !activeChallenge && (
               <button
                 type="button"
                 onClick={onGenerateFresh}
@@ -203,6 +263,65 @@ export const CBTResultsView: React.FC<CBTResultsViewProps> = ({
             </button>
           </div>
         </div>
+
+        {(sharedChallenge || challengeShareError) && (
+          <div className="mt-4 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/25 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+            {challengeShareError ? (
+              <span className="text-rose-700 dark:text-rose-300 font-medium">{challengeShareError}</span>
+            ) : sharedChallenge ? (
+              <>
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Trophy className="h-3.5 w-3.5 text-amber-500" />
+                    Friend Challenge Ready: {sharedChallenge.title}
+                  </div>
+                  <div className="text-slate-600 dark:text-slate-300">
+                    Share this link so friends race the same {sharedChallenge.questionCount} questions under the same clock.
+                  </div>
+                </div>
+                {onCopyChallengeLink && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCopyChallengeLink(sharedChallenge);
+                      setCopiedLink(true);
+                      window.setTimeout(() => setCopiedLink(false), 2200);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-700 whitespace-nowrap"
+                  >
+                    {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}
+                    {copiedLink ? 'Link Copied' : 'Copy Invite Link'}
+                  </button>
+                )}
+              </>
+            ) : null}
+          </div>
+        )}
+
+        {activeChallenge && challengeAttempts.length > 0 && (
+          <div className="mt-4 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/25 p-4 space-y-2.5">
+            <div className="text-xs font-bold text-indigo-950 dark:text-white flex items-center gap-1.5">
+              <Trophy className="h-4 w-4 text-amber-500" />
+              Challenge Race Standings ({challengeAttempts.length} {challengeAttempts.length === 1 ? 'racer' : 'racers'})
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {challengeAttempts.slice(0, 6).map((att, idx) => (
+                <div
+                  key={att.attemptId}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+                >
+                  <span className="truncate font-semibold text-slate-900 dark:text-white">
+                    <span className="font-mono text-slate-400 mr-1.5">#{idx + 1}</span>
+                    {att.playerName}
+                  </span>
+                  <span className="font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                    {att.correctCount}/{att.totalQuestions} · {att.durationSeconds}s
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Subject Breakdown Grid */}
         <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">

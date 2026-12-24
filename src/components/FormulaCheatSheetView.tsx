@@ -9,6 +9,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Printer,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -42,6 +43,7 @@ interface FormulaCheatSheetViewProps {
   userSubjects: SubjectId[];
   onOpenTopic: (topic: SyllabusTopic) => void;
   onOpenTutor: (contextSnippet: string, initialPrompt?: string) => void;
+  onPrintSheet?: (subjectLabel: string, formulas: FormulaEntry[], constants: typeof EXAM_CONSTANTS) => void;
 }
 
 const BOOKMARK_STORAGE_KEY = 'iteach_bookmarked_formulas_v1';
@@ -68,6 +70,7 @@ export const FormulaCheatSheetView: React.FC<FormulaCheatSheetViewProps> = ({
   userSubjects,
   onOpenTopic,
   onOpenTutor,
+  onPrintSheet,
 }) => {
   const defaultSubject = useMemo<'all' | FormulaSubjectId>(() => {
     const trackFormulas = userSubjects.filter(
@@ -215,18 +218,34 @@ export const FormulaCheatSheetView: React.FC<FormulaCheatSheetViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setRecallMode((r) => !r)}
-          className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-            recallMode
-              ? 'border-emerald-600 bg-emerald-600 text-white'
-              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800'
-          }`}
-        >
-          {recallMode ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-          {recallMode ? 'Recall Test Active (Tap Cards to Reveal)' : 'Self-Test: Hide Formulas'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onPrintSheet && (
+            <button
+              type="button"
+              onClick={() => {
+                const label =
+                  SUBJECT_TABS.find((t) => t.id === subjectFilter)?.label || 'JAMB Science';
+                onPrintSheet(label, filteredFormulas, visibleConstants);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+            >
+              <Printer className="h-3.5 w-3.5 text-emerald-600" />
+              Export PDF Sheet
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setRecallMode((r) => !r)}
+            className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              recallMode
+                ? 'border-emerald-600 bg-emerald-600 text-white'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            {recallMode ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            {recallMode ? 'Recall Test Active (Tap Cards to Reveal)' : 'Self-Test: Hide Formulas'}
+          </button>
+        </div>
       </div>
 
       {/* Subject Switcher */}

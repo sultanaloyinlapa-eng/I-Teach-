@@ -18,7 +18,16 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
-import type { CBTMode, CBTResult, LessonContent, QuestionItem, SubjectId, SyllabusTopic } from '../types';
+import type {
+  CBTMode,
+  CBTResult,
+  ChallengeAttempt,
+  LessonContent,
+  QuestionItem,
+  QuizChallenge,
+  SubjectId,
+  SyllabusTopic,
+} from '../types';
 import { getTopicsForSubject, SUBJECTS } from '../data/syllabus';
 import { getSeededQuestionsForSubject } from '../data/seedLessons';
 import { MathText } from './MathText';
@@ -49,11 +58,24 @@ interface CBTSimulatorProps {
   bookmarkedIds?: Set<string>;
   initialMode?: CBTMode;
   initialTopic?: SyllabusTopic | null;
+  activeChallenge?: QuizChallenge | null;
+  challengeAttempts?: ChallengeAttempt[];
   onConsumeLaunchConfig?: () => void;
   onCacheLesson: (lesson: LessonContent) => void;
   onAddGeneratedQuestions?: (subjectId: SubjectId, questions: QuestionItem[]) => void;
   onToggleBookmark?: (question: QuestionItem) => void;
   onFinishTest: (result: CBTResult) => void;
+  onFinishChallengeAttempt?: (challenge: QuizChallenge, correctCount: number, durationSeconds: number) => void;
+  onExitChallenge?: () => void;
+  onCreateChallenge?: (params: {
+    title: string;
+    subjectId: SubjectId | 'mixed';
+    mode: 'topic_sprint' | 'subject_drill' | 'full_utme';
+    timeLimitSeconds: number;
+    questions: QuestionItem[];
+  }) => Promise<QuizChallenge | null>;
+  onCopyChallengeLink?: (challenge: QuizChallenge) => void;
+  onPrintReport?: (result: CBTResult) => void;
   onOpenTopicByTitle: (subjectId: SubjectId, topicTitle: string) => void;
   onOpenTutor: (context: string, prompt?: string, subjectName?: string) => void;
   onFlagQuestion: (questionId: string, subjectId: SubjectId) => void;
@@ -65,6 +87,7 @@ interface ActiveSession {
   subjectOrder: SubjectId[];
   totalSeconds: number;
   untimed: boolean;
+  challenge?: QuizChallenge | null;
 }
 
 const CBT_INPROGRESS_KEY = 'iteach_cbt_inprogress_v1';
@@ -118,11 +141,18 @@ export const CBTSimulator: React.FC<CBTSimulatorProps> = ({
   bookmarkedIds,
   initialMode,
   initialTopic,
+  activeChallenge = null,
+  challengeAttempts = [],
   onConsumeLaunchConfig,
   onCacheLesson,
   onAddGeneratedQuestions,
   onToggleBookmark,
   onFinishTest,
+  onFinishChallengeAttempt,
+  onExitChallenge,
+  onCreateChallenge,
+  onCopyChallengeLink,
+  onPrintReport,
   onOpenTopicByTitle,
   onOpenTutor,
   onFlagQuestion,
@@ -135,6 +165,12 @@ export const CBTSimulator: React.FC<CBTSimulatorProps> = ({
   const [difficulty, setDifficulty] = useState<QuestionDifficulty>('mixed');
   const [customFocus, setCustomFocus] = useState<string>('');
   const [session, setSession] = useState<ActiveSession | null>(null);
+  const [lastCompletedQuestions, setLastCompletedQuestions] = useState<QuestionItem[]>([]);
+  const [lastCompletedMeta, setLastCompletedMeta] = useState<{
+    subjectId: SubjectId | 'mixed';
+    mode: 'topic_sprint' | 'subject_drill' | 'full_utme';
+    totalSeconds: number;
+  } | null>(null);
   const [savedSession, setSavedSession] = useState<SavedCBTSession | null>(() => loadSavedCBTSession());
   const [result, setResult] = useState<CBTResult | null>(null);
 
@@ -682,8 +718,35 @@ export const CBTSimulator: React.FC<CBTSimulatorProps> = ({
     }
   };
 
+  // Start immediately when racing a shared friend challenge link
+  useEffect(() => {
+    if (activeChallenge && (!session || session.challenge?.challengeId !== activeChallenge.challengeId) && !result) {
+      submittingRef.current = false;
+      setBatchError(null);
+      setResult(null);
+      questionTimeMsRef.current = {};
+      activeQuestionEnteredRef.current = null;
+      const subjectOrder = Array.from(new Set(activeChallenge.questions.map((q) => q.subject_id)));
+      setSession({
+        mode: activeChallenge.mode,
+        questions: activeChallenge.questions,
+        subjectOrder: subjectOrder.length > 0 ? subjectOrder : ['physics'],
+        totalSeconds: activeChallenge.timeLimitSeconds,
+        untimed: false,
+        challenge: activeChallenge,
+      });
+      setAnswers({});
+      setFlagged({});
+      setStudyRevealed({});
+      setCurrentIdx(0);
+      setSecondsLeft(activeChallenge.timeLimitSeconds);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChallenge?.challengeId]);
+
   // Start immediately if launched from a specific topic, then clear launch config so returning to lobby works cleanly
   useEffect(() => {
+    if (activeChallenge) return;
     if (initialMode && !session && !result) {
       setSelectedMode(initialMode);
       if (initialMode === 'topic_sprint' && !initialTopic) {
@@ -698,7 +761,7 @@ export const CBTSimulator: React.FC<CBTSimulatorProps> = ({
       onConsumeLaunchConfig?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialMode, initialTopic?.topic_id]);
+  }, [initialMode, initialTopic?.topic_id, activeChallenge?.challengeId]);
 
   // Record per-question dwell time cleanly across navigation
   useEffect(() => {
@@ -772,7 +835,9 @@ export const CBTSimulator: React.FC<CBTSimulatorProps> = ({
         ? subjectBreakdown.reduce((sum, item) => sum + item.scaled_100, 0)
         : undefined;
 
-    const elapsed = session.untimed ? 0 : Math.max(1, session.totalSeconds - secondsLeft);
+    const elapsed = session.untimed
+      ? 0
+      : Math.max(1, Math.min(session.totalSeconds, session.totalSeconds - secondsLeft));
     const avgSecPerQ =
       session.questions.length > 0
         ? Math.max(1, Math.round((totalTrackedMs > 0 ? totalTrackedMs / 1000 : elapsed) / session.questions.length))
@@ -794,17 +859,43 @@ export const CBTSimulator: React.FC<CBTSimulatorProps> = ({
 
     clearSavedCBTSession();
     setSavedSession(null);
+    setLastCompletedQuestions(session.questions.slice(0, 20));
+    setLastCompletedMeta({
+      subjectId: session.subjectOrder.length === 1 ? session.subjectOrder[0] : 'mixed',
+      mode:
+        session.mode === 'topic_sprint' || session.mode === 'full_utme'
+          ? session.mode
+          : 'subject_drill',
+      totalSeconds: session.totalSeconds,
+    });
     setResult(finalResult);
+    const finishedChallenge = session.challenge;
     setSession(null);
     onFinishTest(finalResult);
-  }, [answers, onFinishTest, secondsLeft, session]);
+    if (finishedChallenge && onFinishChallengeAttempt) {
+      onFinishChallengeAttempt(finishedChallenge, totalCorrect, Math.max(1, elapsed));
+    }
+  }, [answers, onFinishChallengeAttempt, onFinishTest, secondsLeft, session]);
 
   const finishExamRef = useRef(finishExam);
   finishExamRef.current = finishExam;
 
-  // Auto-save active CBT session to localStorage for crash / refresh / accidental exit recovery
+  // Mark workspace busy while an active CBT exam or challenge race is running so auto-updates wait
   useEffect(() => {
-    if (!session || submittingRef.current) return;
+    if (typeof document === 'undefined') return;
+    if (session) {
+      document.body.dataset.iteachBusy = '1';
+    } else {
+      delete document.body.dataset.iteachBusy;
+    }
+    return () => {
+      delete document.body.dataset.iteachBusy;
+    };
+  }, [session]);
+
+  // Auto-save normal CBT sessions to localStorage (never overwrite paused UTME mock during friend challenges)
+  useEffect(() => {
+    if (!session || session.challenge || submittingRef.current) return;
     const snapshot: SavedCBTSession = {
       session,
       currentIdx,
@@ -921,8 +1012,13 @@ export const CBTSimulator: React.FC<CBTSimulatorProps> = ({
       <CBTResultsView
         result={result}
         bookmarkedIds={bookmarkedIds}
+        activeChallenge={activeChallenge}
+        challengeAttempts={challengeAttempts}
         onToggleBookmark={onToggleBookmark}
-        onRetakeNew={() => setResult(null)}
+        onRetakeNew={() => {
+          setResult(null);
+          if (activeChallenge) onExitChallenge?.();
+        }}
         onGenerateFresh={() => void startSession(result.mode, undefined, true)}
         onPracticeMissed={() =>
           void startSession(
@@ -932,6 +1028,25 @@ export const CBTSimulator: React.FC<CBTSimulatorProps> = ({
         }
         onOpenTopicByTitle={onOpenTopicByTitle}
         onOpenTutor={onOpenTutor}
+        onPrintReport={onPrintReport}
+        onCopyChallengeLink={onCopyChallengeLink}
+        onCreateChallenge={
+          onCreateChallenge && lastCompletedQuestions.length > 0 && lastCompletedMeta
+            ? () => {
+                const subLabel =
+                  lastCompletedMeta.subjectId === 'mixed'
+                    ? 'UTME Mixed Race'
+                    : `${SUBJECTS[lastCompletedMeta.subjectId].shortName} Race`;
+                return onCreateChallenge({
+                  title: `${subLabel} (${Math.min(20, lastCompletedQuestions.length)} Qs)`,
+                  subjectId: lastCompletedMeta.subjectId,
+                  mode: lastCompletedMeta.mode,
+                  timeLimitSeconds: Math.min(7200, Math.max(60, lastCompletedMeta.totalSeconds)),
+                  questions: lastCompletedQuestions.slice(0, 20),
+                });
+              }
+            : undefined
+        }
       />
     );
   }
@@ -995,11 +1110,15 @@ export const CBTSimulator: React.FC<CBTSimulatorProps> = ({
 
             <button
               type="button"
-              onClick={() => setSession(null)}
+              onClick={() => {
+                const wasChallenge = Boolean(session.challenge);
+                setSession(null);
+                if (wasChallenge) onExitChallenge?.();
+              }}
               className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
-              title="Pause and save progress to resume later"
+              title={session.challenge ? 'Exit challenge race back to CBT lobby' : 'Pause and save progress to resume later'}
             >
-              Save &amp; Exit
+              {session.challenge ? 'Exit Race' : 'Save & Exit'}
             </button>
 
             <button

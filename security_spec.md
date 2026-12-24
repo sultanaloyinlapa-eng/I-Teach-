@@ -6,6 +6,7 @@
 3. **Strict Path & Schema Validation**: All document IDs (`userId`, `topicId`, `questionId`, `resultId`, `planId`, `issueId`) must match `^[a-zA-Z0-9_-]+$` and `<= 128` chars. Every create must enforce `keys().hasAll(...) && keys().hasOnly(...)`. Every update must enforce `isValid[Entity](incoming())` and `affectedKeys().hasOnly(...)` per action.
 4. **Temporal Integrity & Immutable History**: `createdAt == request.time` on creation and immutable on update; `updatedAt == request.time` on writes. `cbtResults` and `flaggedIssues` are immutable (`update` denied).
 5. **Verified Google Users Only**: All writes require `request.auth != null && request.auth.token.email_verified == true`.
+6. **Immutable Shared Quiz Challenges & Scoped Attempts**: `/challenges/{challengeId}` snapshots are immutable (`update` and `delete` denied) and readable by direct ID (`get`), while `list` is limited to `creatorUid == request.auth.uid`. Each attempt under `/challenges/{challengeId}/attempts/{attemptId}` is keyed by `attemptId == request.auth.uid`, verifies parent challenge existence, enforces `submittedAt == request.time`, and scopes `list` to `existing().challengeId == challengeId`.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)
 1. **Cross-User Profile Read (PII Leak)**: User B (`uid_b`) attempts `get(/users/uid_a)`.
@@ -20,3 +21,5 @@
 10. **Orphaned Subcollection Write**: User A attempts `create(/users/uid_a/topicProgress/phy_01)` when `/users/uid_a` does not exist.
 11. **CBT Result Tampering (Terminal State Bypass)**: User A attempts `update(/users/uid_a/cbtResults/cbt_1)` to inflate `correctCount` from `10` to `40`.
 12. **Reporter Spoofing / Scraping on Flagged Issues**: User A attempts `create(/flaggedIssues/f1)` with `reporterId: "uid_b"` or `list(/flaggedIssues)` without `reporterId == request.auth.uid` filter.
+13. **Challenge Question Tampering**: Creator A or User B attempts `update(/challenges/ch_1)` to swap questions after sharing.
+14. **Challenge Attempt Forgery**: User A attempts `create(/challenges/ch_1/attempts/student_b)` or submits `correctCount > totalQuestions`.

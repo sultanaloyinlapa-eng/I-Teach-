@@ -6,6 +6,8 @@ import {
   Check,
   CheckCircle2,
   Cloud,
+  Download,
+  FileJson,
   Flame,
   GraduationCap,
   LogIn,
@@ -14,11 +16,19 @@ import {
   Save,
   Sparkles,
   Target,
+  Upload,
   User as UserIcon,
 } from 'lucide-react';
 import { COURSE_TRACKS, SUBJECTS } from '../data/syllabus';
 import { computeHonestBestUtmeScore, resolveStudentDisplayName } from '../services/leaderboardService';
 import type { CBTResult, CourseTrackId, SubjectId, UserProfile } from '../types';
+import {
+  applyPendingUpdate,
+  checkForAppUpdate,
+  getAppUpdateState,
+  subscribeToAppUpdate,
+  type AppUpdateState,
+} from '../utils/autoUpdater';
 
 const SCIENCE_ELECTIVES: SubjectId[] = [
   'mathematics',
@@ -56,6 +66,8 @@ interface StudentProfileViewProps {
   onSyncNow: () => void;
   onSignOut: () => void;
   onBackToDashboard: () => void;
+  onExportBackupJson?: () => void;
+  onImportBackupJson?: (file: File) => Promise<void> | void;
 }
 
 export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
@@ -73,6 +85,8 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
   onSyncNow,
   onSignOut,
   onBackToDashboard,
+  onExportBackupJson,
+  onImportBackupJson,
 }) => {
   const initialName = resolveStudentDisplayName(profile, authUser?.displayName, authUser?.email);
   const [displayName, setDisplayName] = useState(profile.display_name || (initialName !== 'I-Teach Scholar' ? initialName : ''));
@@ -86,6 +100,13 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
     return electives.length === 3 ? electives : ['mathematics', 'physics', 'biology'];
   });
   const [savedNotice, setSavedNotice] = useState(false);
+  const [backupMessage, setBackupMessage] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const [updateState, setUpdateState] = useState<AppUpdateState>(() => getAppUpdateState());
+
+  useEffect(() => {
+    return subscribeToAppUpdate(setUpdateState);
+  }, []);
 
   useEffect(() => {
     const nextResolved = resolveStudentDisplayName(profile, authUser?.displayName, authUser?.email);
@@ -178,9 +199,9 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="rounded-2xl bg-indigo-950 text-white p-5 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-md">
         <div className="flex items-center gap-4 min-w-0">
-          <div className="h-14 w-14 rounded-2xl bg-indigo-950 dark:bg-emerald-600 text-white font-bold text-lg flex items-center justify-center shrink-0 overflow-hidden border border-slate-200 dark:border-slate-700">
+          <div className="h-14 w-14 rounded-2xl bg-emerald-500 text-slate-950 font-bold text-lg flex items-center justify-center shrink-0 overflow-hidden border-2 border-emerald-300/60">
             {authUser?.photoURL ? (
               <img
                 src={authUser.photoURL}
@@ -193,21 +214,21 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
             )}
           </div>
           <div className="min-w-0 space-y-1">
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white truncate">
+            <h1 className="text-xl sm:text-2xl font-bold text-white truncate">
               {shownName}
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+            <p className="text-xs text-indigo-200 truncate">
               {selectedTrackObj.label}
               {targetUniversity.trim() ? ` · Target: ${targetUniversity.trim()}` : ''}
             </p>
             <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium">
-              <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+              <span className="inline-flex items-center gap-1 text-emerald-300">
                 <Target className="h-3.5 w-3.5" />
-                Target Score: <strong className="font-mono tabular-nums">{targetScore}/400</strong>
+                Target Score: <strong className="font-mono tabular-nums text-white">{targetScore}/400</strong>
               </span>
               {authUser && (
-                <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
-                  <Cloud className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span className="inline-flex items-center gap-1 text-indigo-200">
+                  <Cloud className="h-3.5 w-3.5 text-emerald-400" />
                   {authUser.email}
                 </span>
               )}
@@ -218,7 +239,7 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
         <button
           type="button"
           onClick={onBackToDashboard}
-          className="self-start sm:self-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+          className="self-start sm:self-auto rounded-xl border border-indigo-700 bg-indigo-900/70 px-4 py-2.5 min-h-[44px] text-xs font-semibold text-white hover:bg-indigo-900 whitespace-nowrap"
         >
           Back to Study Hub
         </button>
@@ -535,6 +556,116 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
                 </div>
               ))}
             </div>
+          </section>
+
+          {(onExportBackupJson || onImportBackupJson) && (
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <FileJson className="h-4 w-4 text-indigo-700 dark:text-emerald-400" />
+                JSON Data Backup &amp; Restore
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Download a portable <span className="font-mono">.json</span> backup of your topic progress, Error Bank, bookmarks, CBT history, and study timetable—or restore from a file.
+              </p>
+
+              <div className="flex flex-wrap gap-2">
+                {onExportBackupJson && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBackupError(null);
+                      onExportBackupJson();
+                      setBackupMessage('Backup file downloaded.');
+                    }}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-950 dark:bg-emerald-600 px-3.5 py-2.5 min-h-[44px] text-xs font-semibold text-white hover:opacity-90 whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export JSON Backup
+                  </button>
+                )}
+
+                {onImportBackupJson && (
+                  <label className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 min-h-[44px] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer whitespace-nowrap">
+                    <Upload className="h-3.5 w-3.5" />
+                    Restore Backup
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setBackupError(null);
+                        setBackupMessage(null);
+                        try {
+                          await onImportBackupJson(file);
+                          setBackupMessage('Backup restored cleanly!');
+                        } catch (err) {
+                          setBackupError(err instanceof Error ? err.message : 'Invalid backup file.');
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+
+              {backupMessage && (
+                <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400">{backupMessage}</div>
+              )}
+              {backupError && (
+                <div className="text-xs font-medium text-rose-600 dark:text-rose-400">{backupError}</div>
+              )}
+            </section>
+          )}
+
+          {/* App Updates & Build Info */}
+          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <RefreshCw className={`h-4 w-4 text-emerald-600 dark:text-emerald-400 ${updateState.status === 'checking' ? 'animate-spin' : ''}`} />
+                App Updates
+              </h2>
+              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                {updateState.currentBuildId}
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {updateState.status === 'update_ready'
+                ? 'A newer version of I-Teach is ready. Install now to get the latest fixes and features.'
+                : updateState.status === 'offline'
+                  ? 'You are offline. Auto-updates resume automatically when internet returns.'
+                  : updateState.status === 'up_to_date'
+                    ? 'You are running the latest version of I-Teach. Updates apply automatically when idle.'
+                    : 'Automatic background updates keep I-Teach fresh without interrupting active CBT tests.'}
+            </p>
+            <div className="flex items-center justify-between gap-2">
+              {updateState.status === 'update_ready' ? (
+                <button
+                  type="button"
+                  onClick={() => applyPendingUpdate()}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2.5 min-h-[44px] text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Install Update &amp; Reload
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={updateState.status === 'checking'}
+                  onClick={() => void checkForAppUpdate(true)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 min-h-[44px] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${updateState.status === 'checking' ? 'animate-spin' : ''}`} />
+                  {updateState.status === 'checking' ? 'Checking for Updates…' : 'Check for Updates'}
+                </button>
+              )}
+            </div>
+            {updateState.lastCheckedAt && (
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                Last checked: {new Date(updateState.lastCheckedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              </div>
+            )}
           </section>
         </div>
       </div>

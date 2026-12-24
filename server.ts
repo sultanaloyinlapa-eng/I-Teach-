@@ -30,6 +30,11 @@ const ai = new GoogleGenAI({
 
 const DAILY_TUTOR_LIMIT = 50;
 const LESSON_SCHEMA_VERSION = 3;
+const MAX_MEMORY_CACHE_ENTRIES = 400;
+const SERVER_BOOT_BUILD = {
+  buildId: process.env.ITEACH_BUILD_ID || `srv_${Date.now().toString(36)}`,
+  builtAt: new Date().toISOString(),
+};
 const dailyQuotaMap = new Map<string, { date: string; count: number }>();
 const memoryCache = new Map<string, unknown>();
 const inFlightLessons = new Map<string, Promise<Record<string, unknown>>>();
@@ -137,6 +142,14 @@ function readCache<T>(cacheKey: string): T | null {
 }
 
 function writeCache(cacheKey: string, value: unknown): void {
+  if (memoryCache.has(cacheKey)) {
+    memoryCache.delete(cacheKey);
+  } else if (memoryCache.size >= MAX_MEMORY_CACHE_ENTRIES) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (typeof oldestKey === 'string') {
+      memoryCache.delete(oldestKey);
+    }
+  }
   memoryCache.set(cacheKey, value);
   const filePath = safeCachePath(cacheKey);
   if (!filePath) return;
@@ -1154,6 +1167,26 @@ async function createApp() {
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true, service: 'i-teach' });
+  });
+
+  app.get('/api/version', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const distVersionPath = path.resolve(__dirname, 'dist', 'version.json');
+    if (fs.existsSync(distVersionPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(distVersionPath, 'utf-8')) as {
+          buildId?: string;
+          builtAt?: string;
+        };
+        if (parsed && typeof parsed.buildId === 'string') {
+          res.json({ buildId: parsed.buildId, builtAt: parsed.builtAt || SERVER_BOOT_BUILD.builtAt });
+          return;
+        }
+      } catch {
+        // Fallback to server boot version
+      }
+    }
+    res.json(SERVER_BOOT_BUILD);
   });
 
   app.get('/api/tutor/quota', (req: Request, res: Response) => {
@@ -2381,7 +2414,8 @@ RULES:
             filePath.endsWith('.html') ||
             filePath.endsWith('sw.js') ||
             filePath.includes('workbox-') ||
-            filePath.endsWith('manifest.webmanifest')
+            filePath.endsWith('manifest.webmanifest') ||
+            filePath.endsWith('version.json')
           ) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           }

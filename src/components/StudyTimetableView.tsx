@@ -34,13 +34,19 @@ export const StudyTimetableView: React.FC<StudyTimetableViewProps> = ({
     setWeakSubjects((prev) => (prev.includes(subId) ? prev.filter((s) => s !== subId) : [...prev, subId]));
   };
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+
   const generatePlan = async () => {
+    const safeExamDate = examDate && examDate >= todayIso ? examDate : todayIso;
+    if (safeExamDate !== examDate) {
+      setExamDate(safeExamDate);
+    }
     setLoading(true);
     setError(null);
     const payload = {
       track_label: profile.track_label,
       subjects: profile.subjects.map((s) => SUBJECTS[s].name),
-      target_exam_date: examDate,
+      target_exam_date: safeExamDate,
       daily_hours: dailyHours,
       weak_subjects: weakSubjects.map((s) => SUBJECTS[s].name),
     };
@@ -71,7 +77,7 @@ export const StudyTimetableView: React.FC<StudyTimetableViewProps> = ({
         });
         resolved = fallback.timetable;
       }
-      onSaveTimetable(resolved, examDate, dailyHours);
+      onSaveTimetable(resolved, safeExamDate, dailyHours);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to generate timetable.');
     } finally {
@@ -94,6 +100,7 @@ export const StudyTimetableView: React.FC<StudyTimetableViewProps> = ({
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Target JAMB Exam Date</label>
             <input
               type="date"
+              min={todayIso}
               value={examDate}
               onChange={(e) => setExamDate(e.target.value)}
               className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"

@@ -717,6 +717,123 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "QuizChallenge": {
+      "title": "QuizChallenge",
+      "description": "Immutable shareable JAMB CBT quiz challenge so friends can race on identical questions.",
+      "type": "object",
+      "properties": {
+        "challengeId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "creatorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "creatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["english", "mathematics", "physics", "chemistry", "biology", "agric", "computer", "geography", "mixed"]
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["topic_sprint", "subject_drill", "full_utme"]
+        },
+        "timeLimitSeconds": {
+          "type": "integer"
+        },
+        "questionCount": {
+          "type": "integer"
+        },
+        "questions": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "challengeId",
+        "creatorUid",
+        "creatorName",
+        "title",
+        "subjectId",
+        "mode",
+        "timeLimitSeconds",
+        "questionCount",
+        "questions",
+        "createdAt"
+      ]
+    },
+    "ChallengeAttempt": {
+      "title": "ChallengeAttempt",
+      "description": "Student attempt score and completion duration for a shared QuizChallenge.",
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "challengeId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "playerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "correctCount": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "attemptId",
+        "challengeId",
+        "playerUid",
+        "playerName",
+        "correctCount",
+        "totalQuestions",
+        "durationSeconds",
+        "submittedAt"
+      ]
     }
   },
   "firestore": {
@@ -779,6 +896,18 @@
         "$ref": "#/entities/LeaderboardEntry"
       },
       "description": "Public student peer leaderboard standings without email or private PII."
+    },
+    "/challenges/{challengeId}": {
+      "schema": {
+        "$ref": "#/entities/QuizChallenge"
+      },
+      "description": "Shareable immutable quiz challenges readable by direct ID so friends can race identically."
+    },
+    "/challenges/{challengeId}/attempts/{attemptId}": {
+      "schema": {
+        "$ref": "#/entities/ChallengeAttempt"
+      },
+      "description": "Verified student race attempts scoped to a shared quiz challenge."
     }
   }
 }
